@@ -1,0 +1,112 @@
+# Deployment assumptions
+# ----------------------
+# * Native Linux Docker Engine.
+# * A SOCKS5 proxy listens on the host at 127.0.0.1:10808.
+# * ngrok exposes the webhook through a static HTTPS domain.
+#
+# The bot and checker use `network_mode: host` so they can reach the host's
+# loopback proxy (127.0.0.1:10808) without publishing the proxy. With host
+# networking, `ports:` and `networks:` are not allowed, so the webhook server
+# binds to 127.0.0.1:8080 and ngrok forwards to it.
+
+services:
+  # Telegram webhook bot. Runs the weekly watcher in-process and accepts
+  # commands from the owner. This is the primary service.
+  bot:
+    build: .
+    image: sharif-food-checker:latest
+    restart: unless-stopped
+    network_mode: host
+    security_opt: ["no-new-privileges:true"]
+    env_file: .env
+    environment:
+      TZ: Asia/Tehran
+      # Bind to loopback; ngrok (also host-networked) forwards to this port.
+      WEBHOOK_HOST: ${WEBHOOK_HOST:-127.0.0.1}
+      WEBHOOK_PORT: ${WEBHOOK_PORT:-8080}
+    volumes:
+      - ./data:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os,urllib.request,sys; p=os.getenv('WEBHOOK_PORT','8080'); sys.exit(0 if urllib.request.urlopen(f'http://127.0.0.1:{p}/healthz', timeout=5).status == 200 else 1)"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # ngrok: public HTTPS -> local webhook. Uses the static domain from .env.
+  #
+  # A v3 config file is used instead of CLI flags so the static domain and
+  # upstream are unambiguous across ngrok agent versions. NGROK_AUTHTOKEN is
+  # injected by the image's entrypoint; the domain and port are templated in
+  # from .env at container start.
+  ngrok:
+    # Pinned to a specific agent release instead of a moving tag.
+    image: ngrok/ngrok:3.19.0-debian
+    restart: unless-stopped
+    network_mode: host
+    security_opt: ["no-new-privileges:true"]
+    # No env_file here: ngrok only needs these three values, so the rest of
+    # .env (dining credentials, bot token, webhook secret) stays out of it.
+    environment:
+      NGROK_AUTHTOKEN: ${NGROK_AUTHTOKEN}
+      NGROK_DOMAIN: ${NGROK_DOMAIN}
+      WEBHOOK_PORT: ${WEBHOOK_PORT:-8080}
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -e
+        if [ -z "$$NGROK_DOMAIN" ]; then
+          echo "NGROK_DOMAIN is not set; refusing to start ngrok" >&2
+          exit 1
+        fi
+        cat > /tmp/ngrok.yml <<EOF
+        version: "3"
+        endpoints:
+          - name: food-webhook
+            url: https://$$NGROK_DOMAIN
+            upstream:
+              url: http://127.0.0.1:$${WEBHOOK_PORT}
+        EOF
+        exec ngrok --config=/tmp/ngrok.yml --log=stdout start --all
+    depends_on:
+      - bot
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # Standalone checker (no Telegram). Enable it only if you want the loop to
+  # run without the bot, e.g. `docker compose --profile checker up -d`.
+  food-checker:
+    build: .
+    image: sharif-food-checker:latest
+    restart: unless-stopped
+    profiles: ["checker"]
+    network_mode: host
+    security_opt: ["no-new-privileges:true"]
+    env_file: .env
+    environment:
+      TZ: Asia/Tehran
+    volumes:
+      - ./data:/data
+    command: ["python", "foodPlanChecker.py"]
+    # The loop may legitimately sleep until next Monday 21:00 once every
+    # dining hall is published, so the freshness window is one week.
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os,sys,time; p='/data/last_ok'; sys.exit(0 if os.path.exists(p) and time.time()-os.path.getmtime(p) < 604800 else 1)"]
+      interval: 5m
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
