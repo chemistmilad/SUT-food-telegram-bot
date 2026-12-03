@@ -184,6 +184,18 @@ def toggle_block_view(request, pk):
         )
     return redirect("users")
 
+@basic_auth_required
+@require_POST
+def delete_user_view(request, pk):
+    user = get_object_or_404(BotUser, pk=pk)
+    if user.is_owner:
+        messages.error(request, "The owner account cannot be deleted.")
+    else:
+        telegram_id = user.telegram_id
+        user.delete()
+        messages.success(request, f"User {telegram_id} deleted successfully.")
+    return redirect("users")
+
 
 # -- invite codes -----------------------------------------------------------
 
