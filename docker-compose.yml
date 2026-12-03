@@ -46,16 +46,19 @@ services:
   # from .env at container start.
   ngrok:
     # Pinned to a specific agent release instead of a moving tag.
-    image: ngrok/ngrok:3.19.0-debian
+    image: ngrok/ngrok:latest
     restart: unless-stopped
     network_mode: host
     security_opt: ["no-new-privileges:true"]
-    # No env_file here: ngrok only needs these three values, so the rest of
+    # No env_file here: ngrok only needs these values, so the rest of
     # .env (dining credentials, bot token, webhook secret) stays out of it.
     environment:
       NGROK_AUTHTOKEN: ${NGROK_AUTHTOKEN}
       NGROK_DOMAIN: ${NGROK_DOMAIN}
       WEBHOOK_PORT: ${WEBHOOK_PORT:-8080}
+      # ngrok's tunnel connection goes through this proxy. Defaults to the
+      # same proxy the bot uses, so "proxy mode" is on by default.
+      NGROK_PROXY_URL: ${NGROK_PROXY_URL:-${TELEGRAM_PROXY_URL:-}}
     entrypoint:
       - /bin/sh
       - -c
@@ -65,14 +68,21 @@ services:
           echo "NGROK_DOMAIN is not set; refusing to start ngrok" >&2
           exit 1
         fi
-        cat > /tmp/ngrok.yml <<EOF
-        version: "3"
-        endpoints:
-          - name: food-webhook
-            url: https://${NGROK_DOMAIN}
-            upstream:
-              url: http://127.0.0.1:${WEBHOOK_PORT:-8080}
-        EOF
+        # ngrok accepts socks5/http proxies, but not the curl-style "socks5h".
+        PROXY_URL=$$(printf '%s' "$${NGROK_PROXY_URL}" | sed 's#^socks5h://#socks5://#')
+        {
+          printf 'version: 3\n'
+          if [ -n "$$PROXY_URL" ]; then
+            printf 'agent:\n  proxy_url: %s\n' "$$PROXY_URL"
+          fi
+          printf 'endpoints:\n'
+          printf '  - name: food-webhook\n'
+          printf '    url: https://%s\n' "$NGROK_DOMAIN"
+          printf '    upstream:\n'
+          printf '      url: http://127.0.0.1:%s\n' "${WEBHOOK_PORT:-8080}"
+        } > /tmp/ngrok.yml
+        echo "ngrok config:" >&2
+        cat /tmp/ngrok.yml >&2
         exec ngrok --config=/tmp/ngrok.yml start --all
     depends_on:
       - bot

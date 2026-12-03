@@ -145,6 +145,16 @@ with PySocks:
 
 Sharif dining requests and ntfy requests are unaffected and stay direct.
 
+### ngrok outbound proxy
+
+The ngrok agent also supports an outbound proxy (`agent.proxy_url`), which is
+useful when ngrok rejects your host IP. Compose sets `NGROK_PROXY_URL` from
+`TELEGRAM_PROXY_URL` by default, so ngrok uses the same SOCKS5 proxy as the
+bot. Set `NGROK_PROXY_URL` explicitly in `.env` to use a different proxy.
+
+Use `socks5://` (the compose entrypoint rewrites `socks5h://` to `socks5://`,
+because ngrok does not understand the curl-style `socks5h` scheme).
+
 
 ## Deployment (Linux + Docker Compose)
 
