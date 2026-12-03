@@ -138,8 +138,8 @@ def authorize_or_redeem(sender, text):
             "❔بعدش برای راهنمایی استفاده از بات، از این دستور استفاده کن: /help"
         )
 
-    # Uninvited user sending any other command or code
-    if cmd.startswith("/") and cmd != "/start":
+    # If user sends /invite_code (or types it) while not invited or awaiting invite
+    if cmd == "/invite_code":
         BotUser.objects.update_or_create(
             telegram_id=user_id,
             defaults={
@@ -148,10 +148,7 @@ def authorize_or_redeem(sender, text):
                 "awaiting_invite": True,
             },
         )
-        return "uninvited_prompt", (
-            "تو هنوز کد دعوتت رو نزدی و متأسفانه بدون دعوت شدن، نمیتونی از بات استفاده کنی ☹️\n"
-            "برای وارد کردن کد دعوت، رو این کلیک کن: /invite_code"
-        )
+        return "prompt", "حالا کد دعوت ات رو وارد کن و بفرست برام:"
 
     candidate_code = parts[1].strip() if cmd == "/start" else text.strip()
     if not candidate_code:
