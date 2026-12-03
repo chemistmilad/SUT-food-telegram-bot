@@ -72,9 +72,11 @@ def prepare_data_dir():
     Make DATA_DIR usable without hard-coding a host uid.
 
     Inside the container the process starts as root so it can take ownership of
-    the bind-mounted volume, then drops to a non-root uid/gid taken from the
-    directory's existing owner (or APP_UID/APP_GID). On a host run the process
-    is already non-root and this is a no-op.
+    the bind-mounted volume. Privileges are dropped by ``entrypoint.py``
+    *before* gunicorn starts; doing it here would break gunicorn's worker
+    heartbeat (``os.utime`` on a root-owned temp file after ``setuid`` fails
+    with EPERM). On a host run the process is already non-root and this is a
+    no-op.
     """
     data_dir = config.data_dir()
     try:
@@ -116,15 +118,7 @@ def prepare_data_dir():
         )
         return
 
-    try:
-        os.setgroups([])
-        os.setgid(gid)
-        os.setuid(uid)
-    except OSError as exc:
-        logger.warning("Could not drop privileges to %s:%s: %s", uid, gid, exc)
-        return
-
-    logger.info("Dropped privileges to uid=%s gid=%s", uid, gid)
+    logger.info("Data directory %s owned by uid=%s gid=%s", data_dir, uid, gid)
 
 
 # -- single-instance guard -------------------------------------------------

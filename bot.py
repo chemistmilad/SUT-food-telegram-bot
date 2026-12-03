@@ -712,11 +712,13 @@ def startup_bot_runtime():
         for warning in config.validate_webhook_config():
             logger.warning("%s", warning)
 
-        try:
-            me = telegram_api.get_me()
-            logger.info("Bot @%s ready", me.get("username"))
-        except Exception as exc:
-            logger.warning("Initial getMe check failed (%s); continuing", exc)
+        # Do not block worker boot on Telegram reachability: with a slow or
+        # broken proxy the retries can exceed gunicorn's boot timeout.
+        threading.Thread(
+            target=_log_bot_identity,
+            daemon=True,
+            name="getme-check",
+        ).start()
 
         try:
             SERVICE.start_watcher()
@@ -731,6 +733,15 @@ def startup_bot_runtime():
             name="webhook-registrar",
         ).start()
         _RUNTIME_STARTED = True
+
+
+def _log_bot_identity():
+    """Log the bot username once Telegram is reachable (best effort)."""
+    try:
+        me = telegram_api.get_me()
+        logger.info("Bot @%s ready", me.get("username"))
+    except Exception as exc:
+        logger.warning("Initial getMe check failed (%s); continuing", exc)
 
 
 _SHUTDOWN_DONE = False

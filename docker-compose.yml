@@ -61,7 +61,7 @@ services:
       - -c
       - |
         set -e
-        if [ -z "$$NGROK_DOMAIN" ]; then
+        if [ -z "${NGROK_DOMAIN}" ]; then
           echo "NGROK_DOMAIN is not set; refusing to start ngrok" >&2
           exit 1
         fi
@@ -69,11 +69,11 @@ services:
         version: "3"
         endpoints:
           - name: food-webhook
-            url: https://$$NGROK_DOMAIN
+            url: https://${NGROK_DOMAIN}
             upstream:
-              url: http://127.0.0.1:$${WEBHOOK_PORT}
+              url: http://127.0.0.1:${WEBHOOK_PORT:-8080}
         EOF
-        exec ngrok --config=/tmp/ngrok.yml --log=stdout start --all
+        exec ngrok --config=/tmp/ngrok.yml start --all
     depends_on:
       - bot
     logging:

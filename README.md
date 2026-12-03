@@ -44,6 +44,10 @@ Direct:     Food checker -> ntfy
   reach the host's loopback SOCKS5 proxy without publishing it. The webhook
   server binds to `127.0.0.1:8080`; ngrok forwards the public domain to it.
 - **One shared watcher.** Only the `bot` service runs the polling loop.
+- **Privilege drop happens before gunicorn.** `entrypoint.py` runs migrations
+  as root, chowns `/data`, then drops to the volume owner (or
+  `APP_UID`/`APP_GID`) before `exec`-ing gunicorn. Dropping inside the WSGI
+  worker would make gunicorn's heartbeat `os.utime` fail with `EPERM`.
 
 ### Modules
 
