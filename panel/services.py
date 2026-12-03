@@ -5,7 +5,6 @@ from django.utils import timezone
 import config
 import telegram_api
 from panel.models import (
-    BotSettings,
     BotUser,
     InviteCode,
     Notice,
@@ -43,25 +42,6 @@ def _split_message(text, limit=MAX_MESSAGE_CHARS):
     if current:
         chunks.append(current)
     return chunks
-
-
-def bootstrap_settings():
-    if not BotSettings.objects.exists():
-        seed_proxy = config.env_proxy_url() or ""
-        BotSettings.objects.create(
-            proxy_enabled=bool(seed_proxy),
-            proxy_url=seed_proxy,
-        )
-
-
-def get_active_proxy_url():
-    settings_obj = BotSettings.objects.first()
-    if settings_obj is None:
-        return config.env_proxy_url()
-    if not settings_obj.proxy_enabled:
-        return None
-    return settings_obj.proxy_url or None
-
 
 def get_subscribed_chat_ids(self_id):
     return list(

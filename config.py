@@ -30,17 +30,10 @@ logger = logging.getLogger("foodPlanChecker.config")
 load_dotenv(Path(__file__).resolve().with_name(".env"))
 
 DEFAULT_TELEGRAM_API_BASE = "https://api.telegram.org"
-ALLOWED_PROXY_SCHEMES = ("socks5h", "socks5", "socks4a", "socks4", "http", "https")
+
 
 _TRUE_VALUES = {"1", "true", "yes", "on"}
 _FALSE_VALUES = {"0", "false", "no", "off"}
-
-_runtime_proxy_getter = None
-
-
-def set_runtime_proxy_getter(getter):
-    global _runtime_proxy_getter
-    _runtime_proxy_getter = getter
 
 
 class ConfigError(RuntimeError):
@@ -85,35 +78,6 @@ def _as_bool(name, default):
     if value in _FALSE_VALUES:
         return False
     raise ConfigError(f"{name} must be a boolean (1/0), got {raw!r}")
-
-def validate_proxy_url(raw):
-    """Validate and normalize a proxy URL, or return None if blank."""
-    if raw is None:
-        return None
-    raw = raw.strip()
-    if not raw:
-        return None
-    parsed = urlparse(raw)
-    if parsed.scheme.lower() not in ALLOWED_PROXY_SCHEMES:
-        raise ConfigError(
-            "Proxy URL must start with one of "
-            f"{', '.join(ALLOWED_PROXY_SCHEMES)}:// (got {parsed.scheme!r})"
-        )
-    if not parsed.hostname:
-        raise ConfigError("Proxy URL is missing a host")
-    return raw
-
-
-def env_proxy_url():
-    """Return initial seed proxy URL from .env (used only before panel settings exist)."""
-    return validate_proxy_url(_get("TELEGRAM_PROXY_URL"))
-
-
-def proxy_url():
-    """Return active proxy URL from the panel settings, or None when disabled."""
-    if _runtime_proxy_getter is not None:
-        return validate_proxy_url(_runtime_proxy_getter())
-    return env_proxy_url()
 
 def telegram_api_base():
     return (_get("TELEGRAM_API_BASE", DEFAULT_TELEGRAM_API_BASE) or "").rstrip("/")
@@ -349,22 +313,3 @@ def validate_webhook_config():
         )
 
     return warnings
-
-
-def describe_proxy(proxy=None):
-    """
-    Return (ok, message) describing the configured Telegram proxy.
-
-    ``proxy`` defaults to the configured value. With no proxy this is a direct
-    connection and always reported as usable. The proxy is not dialed here.
-    """
-    try:
-        configured = proxy if proxy is not None else proxy_url()
-    except ConfigError as exc:
-        return False, str(exc)
-
-    if not configured:
-        return True, "no proxy configured (direct Telegram connection)"
-    return True, f"proxy configured as {urlparse(configured).scheme}"
-
-

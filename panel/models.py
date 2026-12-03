@@ -50,10 +50,7 @@ class UserSelfSubscription(models.Model):
         unique_together = ("user", "self_id")
 
 
-class BotSettings(models.Model):
-    proxy_enabled = models.BooleanField(default=False)
-    proxy_url = models.CharField(max_length=512, blank=True, default="")
-    updated_at = models.DateTimeField(auto_now=True)
+
 
 
 class Poll(models.Model):

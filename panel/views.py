@@ -18,10 +18,9 @@ from django.views.decorators.http import require_POST
 import bot
 import config
 import state
-import telegram_api
 import timeutil
 from panel.auth import basic_auth_required
-from panel.models import BotSettings, BotUser, InviteCode, Notice, Poll, PollVote
+from panel.models import BotUser, InviteCode, Notice, Poll, PollVote
 from panel.services import dispatch_notice, dispatch_poll
 
 
@@ -247,52 +246,6 @@ def delete_invite_view(request, pk):
         f"Invite code {code} deleted. Users who joined with it are kept.",
     )
     return redirect("invites")
-
-
-# -- proxy & bot ------------------------------------------------------------
-
-
-@basic_auth_required
-def proxy_view(request):
-    settings_obj = BotSettings.objects.first() or BotSettings.objects.create()
-
-    if request.method == "POST":
-        action = request.POST.get("action", "save")
-        enabled = request.POST.get("proxy_enabled") == "on"
-        raw_url = request.POST.get("proxy_url", "").strip()
-        try:
-            validated = config.validate_proxy_url(raw_url)
-            if enabled and not validated:
-                raise config.ConfigError(
-                    "Proxy URL is required when proxy mode is ON."
-                )
-            settings_obj.proxy_enabled = enabled
-            settings_obj.proxy_url = validated or ""
-            settings_obj.save()
-            messages.success(request, "Proxy settings saved.")
-        except config.ConfigError as exc:
-            messages.error(request, str(exc))
-            return redirect("proxy")
-
-        if action == "test":
-            try:
-                me = telegram_api.get_me()
-                messages.success(
-                    request, f"Connection OK — @{me.get('username')}"
-                )
-            except Exception as exc:
-                messages.error(request, f"Connection failed: {exc}")
-        return redirect("proxy")
-
-    proxy_description = config.describe_proxy()[1]
-    return render(request, "panel/proxy.html", {
-        "settings": settings_obj,
-        "proxy_description": proxy_description,
-        "watcher_running": bot.SERVICE.watcher_running(),
-        "webhook_registered": bot._WEBHOOK_REGISTERED.is_set(),
-        "section": "proxy",
-    })
-
 
 # -- polls ------------------------------------------------------------------
 

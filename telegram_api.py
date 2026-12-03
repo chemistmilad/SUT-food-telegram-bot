@@ -210,12 +210,6 @@ def close_sessions():
     _SESSION_LOCAL.builder = None
 
 
-def _proxy_mapping(proxy):
-    if not proxy:
-        return None
-    return {"http": proxy, "https": proxy}
-
-
 def _safe_url(method):
     """
     Return a redacted URL for logs.
@@ -257,7 +251,7 @@ def _decode(response):
         return None
 
 
-def _request_once(session, method, params, proxy, timeout):
+def _request_once(session, method, params, timeout):
     """Perform a single HTTP request. Raises Telegram* errors."""
     token = config.telegram_token()
     if not token:
@@ -270,22 +264,16 @@ def _request_once(session, method, params, proxy, timeout):
             response = session.get(
                 url,
                 timeout=timeout,
-                proxies=_proxy_mapping(proxy),
+                
             )
         else:
             response = session.post(
                 url,
                 json=params,
                 timeout=timeout,
-                proxies=_proxy_mapping(proxy),
+                
             )
-    except requests.exceptions.ProxyError as exc:
-        # A configured proxy is never bypassed: surface the failure.
-        # ``from None`` keeps the original exception (whose message may embed
-        # the token-bearing URL) out of the chained traceback.
-        raise TelegramTransportError(
-            f"{method}: proxy connection failed ({type(exc).__name__})"
-        ) from None
+
     except requests.exceptions.Timeout as exc:
         raise TelegramTransportError(
             f"{method}: request timed out ({type(exc).__name__})"
@@ -331,7 +319,7 @@ def _request_once(session, method, params, proxy, timeout):
     return payload.get("result")
 
 
-def call(method, params=None, timeout=None, proxy=None, sleep=time.sleep):
+def call(method, params=None, timeout=None, sleep=time.sleep):
     """
     Call a Bot API method and return its ``result``.
 
@@ -345,8 +333,7 @@ def call(method, params=None, timeout=None, proxy=None, sleep=time.sleep):
     """
     if timeout is None:
         timeout = config.request_timeout()
-    if proxy is None:
-        proxy = config.proxy_url()
+
 
     attempts = config.max_attempts()
     session = _get_session()
@@ -354,7 +341,7 @@ def call(method, params=None, timeout=None, proxy=None, sleep=time.sleep):
 
     for attempt in range(1, attempts + 1):
         try:
-            return _request_once(session, method, params, proxy, timeout)
+            return _request_once(session, method, params, timeout)
 
         except TelegramRateLimitError as exc:
             last_error = exc

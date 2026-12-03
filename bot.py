@@ -23,7 +23,6 @@ Environment
     TELEGRAM_OWNER_ID        numeric Telegram user id allowed to use the bot
     TELEGRAM_WEBHOOK_SECRET  secret_token echoed back by Telegram
     WEBHOOK_BASE_URL         public https URL, must match NGROK_DOMAIN
-    TELEGRAM_PROXY_URL       e.g. socks5h://127.0.0.1:10808 (optional)
     WEBHOOK_HOST / WEBHOOK_PORT   bind address (default 127.0.0.1:8080)
     WEBHOOK_PATH             path prefix (default /telegram/webhook)
 """
@@ -702,8 +701,6 @@ def startup_bot_runtime():
         state.acquire_instance_lock()
 
         services = _panel_services()
-        services.bootstrap_settings()
-        config.set_runtime_proxy_getter(services.get_active_proxy_url)
         notify.set_subscribers_getter(services.get_subscribed_chat_ids)
         # A 403 from Telegram means the user blocked the bot: mark them so the
         # panel reflects reality and future fan-out skips them.

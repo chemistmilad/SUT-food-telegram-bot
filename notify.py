@@ -188,10 +188,6 @@ def _telegram_configured():
 def send_telegram(text):
     """
     Send a message to the bot owner. Returns True on success.
-
-    Uses the centralized Telegram client, so the SOCKS5 proxy configured via
-    TELEGRAM_PROXY_URL applies here too. Imported lazily so the checker works
-    without Telegram configured.
     """
     if not _telegram_configured():
         logger.warning(
