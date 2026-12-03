@@ -393,6 +393,17 @@ def get_me():
     return call("getMe")
 
 
+def send_sticker(chat_id, sticker_id, reply_markup=None):
+    """Send a sticker by file_id. Returns the sent Message object."""
+    params = {
+        "chat_id": chat_id,
+        "sticker": sticker_id,
+    }
+    if reply_markup is not None:
+        params["reply_markup"] = reply_markup
+    return call("sendSticker", params)
+
+
 def send_message(
     chat_id,
     text,
@@ -461,6 +472,25 @@ def answer_callback_query(callback_query_id, text=None, show_alert=False):
     if text:
         params["text"] = text
     return call("answerCallbackQuery", params)
+
+def edit_message_text(
+    chat_id,
+    message_id,
+    text,
+    reply_markup=None,
+    disable_web_page_preview=True,
+):
+    params = {
+        "chat_id": chat_id,
+        "message_id": message_id,
+        "text": text,
+        "disable_web_page_preview": bool(disable_web_page_preview),
+    }
+    if reply_markup is not None:
+        params["reply_markup"] = reply_markup
+    return call("editMessageText", params)
+
+
 
 def edit_message_reply_markup(chat_id, message_id, reply_markup=None):
     params = {"chat_id": chat_id, "message_id": message_id}

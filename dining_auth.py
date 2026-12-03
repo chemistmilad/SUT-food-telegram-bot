@@ -309,14 +309,36 @@ def fetch_self_options(auth):
         raise RuntimeError("Dining hall list was not found")
 
     selfs = []
+    seen_khowabgah = False
+    target_khowabgah_id = None
+    
+    # First pass to find the target id for "خوابگاه – شهید حیدرتاش (برادران" or similar containing شهید حیدرتاش
+    for option in combo.find_all("option"):
+        self_id = (option.get("value") or "").strip()
+        raw_name = option.get_text(" ", strip=True).replace("\xa0", " ")
+        name = state.clean_self_name(raw_name)
+        if "شهید حیدرتاش" in name and "خوابگاه" in name:
+            target_khowabgah_id = self_id
+            break
+
     for option in combo.find_all("option"):
         self_id = (option.get("value") or "").strip()
         # Keep the display name close to the original (preserve ZWNJ), only
         # dropping the trailing " - <id>".
         raw_name = option.get_text(" ", strip=True).replace("\xa0", " ")
         name = state.clean_self_name(raw_name)
-        if self_id and name:
-            selfs.append({"id": self_id, "name": name})
+        if not self_id or not name:
+            continue
+        
+        if "خوابگاه" in name:
+            if target_khowabgah_id and self_id != target_khowabgah_id:
+                continue
+            if not seen_khowabgah:
+                seen_khowabgah = True
+                selfs.append({"id": target_khowabgah_id or self_id, "name": "خوابگاه ها"})
+            continue
+            
+        selfs.append({"id": self_id, "name": name})
 
     if not selfs:
         raise RuntimeError("Dining hall list was empty")

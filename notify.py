@@ -250,8 +250,8 @@ def broadcast(title, body, priority="default", tags=None):
 
 def announce_published(self_name, sent_at, self_id=None):
     """Announce a published dining hall to ntfy and subscribed Telegram users."""
-    title = f'برنامه هفته بعد "{self_name}" بارگذاری شد!'
-    body = timeutil.format_jalali_datetime(sent_at)
+    title = f'🔶 برنامه هفته بعد "{self_name}" بارگذاری شد!'
+    body = f"⏱️ {timeutil.format_jalali_datetime(sent_at)}"
     ntfy_ok = send(title, body, priority=5, tags=["fork_and_knife"])
 
     if self_id is not None and _subscribers_getter is not None:

@@ -56,13 +56,8 @@ WEBHOOK_RETRY_MAX_SECONDS = 300
 
 
 USER_HELP_TEXT = (
-    "🤖 ربات اطلاع‌رسانی برنامه غذای شریف\n\n"
-    "با این ربات فقط برای سلف‌هایی که انتخاب می‌کنید اطلاع‌رسانی می‌گیرید.\n\n"
-    "دستورها:\n"
-    "/start — شروع و انتخاب سلف‌ها\n"
-    "/selfs — تغییر سلف‌های انتخابی\n"
-    "/halls — فهرست همه سلف‌ها\n"
-    "/help — همین راهنما\n"
+    "1️⃣ انتخاب کن میخوای از قرارگرفتن برنامه کدوم سلف ها خبردار بشی: selfs/\n"
+    "2️⃣ مرحله دومی وجود نداره خبردار میشی دیگه"
 )
 
 # Owner-only operational commands.
@@ -414,7 +409,7 @@ def _send_selfs_picker(chat_id, user_id):
         return
     _reply(
         chat_id,
-        "🍽 سلف‌هایی که می‌خواهید اطلاع‌رسانی آن‌ها را دریافت کنید انتخاب نمایید:",
+        "از قرار گرفتن برنامه کدوم سلف ها میخوای باخبر بشی؟ 🍽",
         reply_markup=markup,
     )
 
@@ -434,7 +429,10 @@ def handle_user_command(chat_id, user_id, text):
     if command == "/help":
         _reply_long(chat_id, USER_HELP_TEXT)
         return
-    _reply(chat_id, "دستور ناشناخته. /selfs یا /help را بزنید.")
+    _reply_long(
+        chat_id,
+        "میفهمم ها ولی متوجه نمیشم ☹️\n اگه کمک میخوای از این استفاده کن: help/\n اگه نکته خاصی هم هست به آیدی بیو پیام بده"
+    )
 
 
 def handle_command(chat_id, text):
@@ -553,6 +551,17 @@ def _handle_update(update):
 
     status, reply_text = services.authorize_or_redeem(sender, text)
     if status == "blocked":
+        return
+    if status == "already_started":
+        _reply(chat_id, reply_text)
+        return
+    if status == "new_start":
+        telegram_api.send_sticker(chat_id, "CAACAgQAAxkBAAEI57JrEeEeb-7wFawRc_wY6NzbAAEWau4AAvsRAAID-xlQ6YnX7Z9-NMA9BA")
+        _reply(chat_id, reply_text)
+        return
+    if status == "uninvited_prompt":
+        telegram_api.send_sticker(chat_id, "CAACAgQAAxkBAAEI5_hrEeQDvefPqytFCZW5tHh_i3PrZQACxhIAAljRiFHV7GnXl44DiD0E")
+        _reply(chat_id, reply_text)
         return
     if status == "prompt":
         _reply(chat_id, reply_text)

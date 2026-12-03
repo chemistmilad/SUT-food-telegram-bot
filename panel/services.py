@@ -100,10 +100,14 @@ def ensure_owner_user(sender):
 
 
 def authorize_or_redeem(sender, text):
-    """Returns (status, reply_text) where status is ok|redeemed|prompt|error|blocked."""
+    """Returns (status, reply_text) where status is ok|already_started|new_start|uninvited_prompt|redeemed|prompt|error|blocked."""
     user_id = sender["id"]
     username, full_name = _sender_fields(sender)
     user = BotUser.objects.filter(telegram_id=user_id).first()
+
+    text = (text or "").strip()
+    parts = text.split(maxsplit=1)
+    cmd = parts[0].split("@", 1)[0].lower() if parts else ""
 
     if user is not None:
         if user.is_blocked:
@@ -113,12 +117,11 @@ def authorize_or_redeem(sender, text):
                 user.username = username
                 user.full_name = full_name
                 user.save(update_fields=["username", "full_name"])
+            if cmd == "/start":
+                return "already_started", "تو قبلاً بات رو استارت زدی! ولی اگه سؤالی هست بزن رو این لینک شاید برطرف شه: help/"
             return "ok", ""
 
-    text = (text or "").strip()
-    parts = text.split(maxsplit=1)
-    cmd = parts[0].split("@", 1)[0].lower()
-
+    # New user or user awaiting invite
     if cmd == "/start" and len(parts) == 1:
         BotUser.objects.update_or_create(
             telegram_id=user_id,
@@ -128,10 +131,14 @@ def authorize_or_redeem(sender, text):
                 "awaiting_invite": True,
             },
         )
-        return "prompt", "👋 خوش آمدید! لطفاً کد دعوت خود را ارسال کنید:"
+        return "new_start", (
+            "خوش اومدی 🔥\n"
+            "هدف این بات اینه که غذا های خوب رو رزرو کنیم و متأسفانه باید کد دعوت داشته باشی :(\n"
+            "🍀 اگه کد دعوت داری بزن رو این و اونو وارد کن: invite_code/\n"
+            "❔بعدش برای راهنمایی استفاده از بات، از این دستور استفاده کن: help/"
+        )
 
-    # An unregistered (or still-pending) user who sends any other command is
-    # asked for a code instead of having their command treated as a code.
+    # Uninvited user sending any other command or code
     if cmd.startswith("/") and cmd != "/start":
         BotUser.objects.update_or_create(
             telegram_id=user_id,
@@ -141,24 +148,60 @@ def authorize_or_redeem(sender, text):
                 "awaiting_invite": True,
             },
         )
-        return "prompt", "👋 خوش آمدید! لطفاً کد دعوت خود را ارسال کنید:"
+        return "uninvited_prompt", (
+            "تو هنوز کد دعوتت رو نزدی و متأسفانه بدون دعوت شدن، نمیتونی از بات استفاده کنی ☹️\n"
+            "برای وارد کردن کد دعوت، رو این کلیک کن: invite_code/"
+        )
 
     candidate_code = parts[1].strip() if cmd == "/start" else text.strip()
     if not candidate_code:
-        return "prompt", "لطفاً کد دعوت خود را ارسال کنید:"
+        BotUser.objects.update_or_create(
+            telegram_id=user_id,
+            defaults={
+                "username": username,
+                "full_name": full_name,
+                "awaiting_invite": True,
+            },
+        )
+        return "uninvited_prompt", (
+            "تو هنوز کد دعوتت رو نزدی و متأسفانه بدون دعوت شدن، نمیتونی از بات استفاده کنی ☹️\n"
+            "برای وارد کردن کد دعوت، رو این کلیک کن: invite_code/"
+        )
+
     now = timezone.now()
 
     with transaction.atomic():
-        # Codes are stored upper-case; accept them case-insensitively.
         invite = InviteCode.objects.filter(code__iexact=candidate_code).first()
         if invite is None or invite.expires_at <= now:
-            return "error", "❌ کد دعوت نامعتبر یا منقضی شده است."
+            BotUser.objects.update_or_create(
+                telegram_id=user_id,
+                defaults={
+                    "username": username,
+                    "full_name": full_name,
+                    "awaiting_invite": True,
+                },
+            )
+            return "error", (
+                "متاسفام ولی این کد دعوت صحیح نیست ☹️\n"
+                "دوباره تلاش کن: invite_code/"
+            )
 
         updated = InviteCode.objects.filter(
             pk=invite.pk, used_count__lt=F("max_uses"), expires_at__gt=now
         ).update(used_count=F("used_count") + 1)
         if not updated:
-            return "error", "❌ ظرفیت این کد دعوت تکمیل شده است."
+            BotUser.objects.update_or_create(
+                telegram_id=user_id,
+                defaults={
+                    "username": username,
+                    "full_name": full_name,
+                    "awaiting_invite": True,
+                },
+            )
+            return "error", (
+                "متاسفام ولی این کد دعوت صحیح نیست ☹️\n"
+                "دوباره تلاش کن: invite_code/"
+            )
 
         BotUser.objects.update_or_create(
             telegram_id=user_id,
@@ -172,7 +215,7 @@ def authorize_or_redeem(sender, text):
             },
         )
 
-    return "redeemed", "✅ عضویت شما با موفقیت ثبت شد!"
+    return "redeemed", "مبارکه! خوش اومدی به جمع مون 🥳"
 
 
 def build_selfs_keyboard(telegram_id, selfs):
@@ -239,9 +282,17 @@ def handle_selfs_callback(cb_id, user_id, chat_id, message_id, data, selfs):
             cb_id, text=f"ذخیره شد ({count} سلف انتخاب‌شده) ✅"
         )
         try:
-            telegram_api.edit_message_reply_markup(chat_id, message_id, None)
+            telegram_api.edit_message_text(
+                chat_id,
+                message_id,
+                "سلف های مد نظرت با موفقیت ذخیره شد! 🥳",
+                reply_markup=None,
+            )
         except Exception:
-            pass
+            try:
+                telegram_api.edit_message_reply_markup(chat_id, message_id, None)
+            except Exception:
+                pass
         return
 
     markup = build_selfs_keyboard(user_id, selfs)
