@@ -118,7 +118,7 @@ def authorize_or_redeem(sender, text):
                 user.full_name = full_name
                 user.save(update_fields=["username", "full_name"])
             if cmd == "/start":
-                return "already_started", "تو قبلاً بات رو استارت زدی! ولی اگه سؤالی هست بزن رو این لینک شاید برطرف شه: help/"
+                return "already_started", "تو قبلاً بات رو استارت زدی! ولی اگه سؤالی هست بزن رو این لینک شاید برطرف شه: /help"
             return "ok", ""
 
     # New user or user awaiting invite
@@ -134,8 +134,8 @@ def authorize_or_redeem(sender, text):
         return "new_start", (
             "خوش اومدی 🔥\n"
             "هدف این بات اینه که غذا های خوب رو رزرو کنیم و متأسفانه باید کد دعوت داشته باشی :(\n"
-            "🍀 اگه کد دعوت داری بزن رو این و اونو وارد کن: invite_code/\n"
-            "❔بعدش برای راهنمایی استفاده از بات، از این دستور استفاده کن: help/"
+            "🍀 اگه کد دعوت داری بزن رو این و اونو وارد کن: /invite_code\n"
+            "❔بعدش برای راهنمایی استفاده از بات، از این دستور استفاده کن: /help"
         )
 
     # Uninvited user sending any other command or code
@@ -150,7 +150,7 @@ def authorize_or_redeem(sender, text):
         )
         return "uninvited_prompt", (
             "تو هنوز کد دعوتت رو نزدی و متأسفانه بدون دعوت شدن، نمیتونی از بات استفاده کنی ☹️\n"
-            "برای وارد کردن کد دعوت، رو این کلیک کن: invite_code/"
+            "برای وارد کردن کد دعوت، رو این کلیک کن: /invite_code"
         )
 
     candidate_code = parts[1].strip() if cmd == "/start" else text.strip()
@@ -165,7 +165,7 @@ def authorize_or_redeem(sender, text):
         )
         return "uninvited_prompt", (
             "تو هنوز کد دعوتت رو نزدی و متأسفانه بدون دعوت شدن، نمیتونی از بات استفاده کنی ☹️\n"
-            "برای وارد کردن کد دعوت، رو این کلیک کن: invite_code/"
+            "برای وارد کردن کد دعوت، رو این کلیک کن: /invite_code"
         )
 
     now = timezone.now()
@@ -183,7 +183,7 @@ def authorize_or_redeem(sender, text):
             )
             return "error", (
                 "متاسفام ولی این کد دعوت صحیح نیست ☹️\n"
-                "دوباره تلاش کن: invite_code/"
+                "دوباره تلاش کن: /invite_code"
             )
 
         updated = InviteCode.objects.filter(
@@ -200,7 +200,7 @@ def authorize_or_redeem(sender, text):
             )
             return "error", (
                 "متاسفام ولی این کد دعوت صحیح نیست ☹️\n"
-                "دوباره تلاش کن: invite_code/"
+                "دوباره تلاش کن: /invite_code"
             )
 
         BotUser.objects.update_or_create(
