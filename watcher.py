@@ -264,9 +264,17 @@ class Watcher:
 
         if result is cycle.Result.PUBLISHED and target is not None:
             sent_at = now_tehran()
-            channels = notify.announce_published(target["name"], sent_at)
+            channels = notify.announce_published(
+                target["name"], sent_at, self_id=target["id"]
+            )
 
-            failed = [name for name, ok in channels.items() if not ok]
+            # Only the delivery channels matter here; the dict also carries
+            # integer counters (telegram_targeted / telegram_delivered).
+            failed = [
+                name
+                for name in ("ntfy", "telegram")
+                if not channels.get(name)
+            ]
             if failed:
                 logger.warning(
                     "Published notification for %s failed on: %s",
@@ -274,7 +282,16 @@ class Watcher:
                     ", ".join(failed),
                 )
 
-            if any(channels.values()):
+            no_subscribers_and_no_ntfy = (
+                channels.get("telegram_targeted", 0) == 0
+                and not config.ntfy_configured()
+            )
+
+            if (
+                channels.get("ntfy")
+                or channels.get("telegram")
+                or no_subscribers_and_no_ntfy
+            ):
                 state_data.setdefault("selfs", {})[target["id"]] = {
                     "name": target["name"],
                     "notified_at": sent_at.isoformat(),

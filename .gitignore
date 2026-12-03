@@ -1,6 +1,8 @@
 .env
 .venv/
 *.html
+# ...but keep the panel templates tracked.
+!panel/templates/**/*.html
 data/
 __pycache__/
 .pytest_cache/

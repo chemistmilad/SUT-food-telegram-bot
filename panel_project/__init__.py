@@ -1,0 +1,1 @@
+"""Django project package for the Sharif Food Checker admin panel."""

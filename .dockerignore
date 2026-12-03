@@ -3,6 +3,7 @@ data/
 __pycache__/
 *.pyc
 *.html
+!panel/templates/**/*.html
 .git
 .venv
 tests/

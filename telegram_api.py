@@ -412,6 +412,7 @@ def send_message(
     parse_mode=None,
     disable_notification=False,
     disable_web_page_preview=True,
+    reply_markup=None,
 ):
     """Send a text message. Returns the sent Message object."""
     params = {
@@ -422,6 +423,8 @@ def send_message(
     }
     if parse_mode:
         params["parse_mode"] = parse_mode
+    if reply_markup is not None:
+        params["reply_markup"] = reply_markup
     return call("sendMessage", params)
 
 
@@ -435,7 +438,7 @@ def set_webhook(url, secret_token=None, drop_pending_updates=False):
     params = {
         "url": url,
         "drop_pending_updates": bool(drop_pending_updates),
-        "allowed_updates": ["message"],
+        "allowed_updates": ["message", "callback_query", "poll_answer"],
         "max_connections": 10,
     }
     if secret_token:
@@ -454,9 +457,12 @@ def get_webhook_info():
     return call("getWebhookInfo")
 
 
-def set_my_commands(commands):
+def set_my_commands(commands, scope=None):
     """commands: list of {"command": str, "description": str}."""
-    return call("setMyCommands", {"commands": commands})
+    params = {"commands": commands}
+    if scope is not None:
+        params["scope"] = scope
+    return call("setMyCommands", params)
 
 
 def answer_callback_query(callback_query_id, text=None, show_alert=False):
@@ -468,4 +474,27 @@ def answer_callback_query(callback_query_id, text=None, show_alert=False):
     if text:
         params["text"] = text
     return call("answerCallbackQuery", params)
+
+def edit_message_reply_markup(chat_id, message_id, reply_markup=None):
+    params = {"chat_id": chat_id, "message_id": message_id}
+    if reply_markup is not None:
+        params["reply_markup"] = reply_markup
+    return call("editMessageReplyMarkup", params)
+
+
+def send_poll(
+    chat_id,
+    question,
+    options,
+    is_anonymous=False,
+    allows_multiple_answers=False,
+):
+    params = {
+        "chat_id": chat_id,
+        "question": question,
+        "options": [{"text": str(opt)} for opt in options],
+        "is_anonymous": bool(is_anonymous),
+        "allows_multiple_answers": bool(allows_multiple_answers),
+    }
+    return call("sendPoll", params)
 

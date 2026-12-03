@@ -1,0 +1,100 @@
+{% extends "panel/base.html" %}
+
+{% block title %}Invite Codes · Sharif Food Panel{% endblock %}
+{% block crumb %}Invite Codes{% endblock %}
+{% block page_title %}Invite Codes{% endblock %}
+{% block page_subtitle %}
+  <div class="subtitle">Limited-use codes that let new users register with the bot.</div>
+{% endblock %}
+
+{% block header_action %}
+  <a class="btn" href="{% url 'users' %}">View users</a>
+{% endblock %}
+
+{% block content %}
+  <div class="card">
+    <div class="card-head">
+      <h2>Create a code</h2>
+      <span class="meta">Leave the code blank to auto-generate one.</span>
+    </div>
+    <form method="post" class="form-grid">
+      {% csrf_token %}
+      <div class="field">
+        <label class="label" for="code">Code</label>
+        <input class="input mono" id="code" name="code" maxlength="64"
+               placeholder="AUTO" autocomplete="off">
+      </div>
+      <div class="field">
+        <label class="label" for="max_uses">Max redemptions</label>
+        <input class="input num" id="max_uses" name="max_uses" type="number"
+               min="1" step="1" value="5" required>
+      </div>
+      <div class="field">
+        <label class="label" for="expires_at">Expires at (Tehran)</label>
+        <input class="input" id="expires_at" name="expires_at" type="datetime-local"
+               value="{{ default_expiry }}" required>
+      </div>
+      <div class="field">
+        <button class="btn btn-primary" type="submit">Create code</button>
+      </div>
+    </form>
+    <div class="hint" style="margin-top:10px;">
+      Users redeem a code by sending <span class="mono">/start CODE</span> or by
+      replying with the code after <span class="mono">/start</span>.
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-head">
+      <h2>All codes</h2>
+      <span class="meta">{{ invites|length }} total</span>
+    </div>
+
+    {% if invites %}
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Code</th>
+              <th>Usage</th>
+              <th>Expires</th>
+              <th>Created</th>
+              <th>Status</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in invites %}
+              <tr>
+                <td class="mono cell-strong">{{ row.obj.code }}</td>
+                <td class="num">{{ row.obj.used_count }} / {{ row.obj.max_uses }} used</td>
+                <td class="num">{{ row.expires_jalali }}</td>
+                <td class="num">{{ row.obj.created_at|date:"Y-m-d H:i" }}</td>
+                <td>
+                  {% if row.obj.status_label == "Active" %}
+                    <span class="status status-active">Active</span>
+                  {% elif row.obj.status_label == "Expired" %}
+                    <span class="status status-expired">Expired</span>
+                  {% else %}
+                    <span class="status status-full">Maxed</span>
+                  {% endif %}
+                </td>
+                <td style="text-align:right;">
+                  <form class="inline-form" method="post" action="{% url 'delete_invite' row.obj.pk %}">
+                    {% csrf_token %}
+                    <button class="btn btn-sm btn-danger" type="submit">Delete</button>
+                  </form>
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <div class="empty">
+        <strong>No invite codes yet</strong>
+        Create one above to let your first users join the bot.
+      </div>
+    {% endif %}
+  </div>
+{% endblock %}

@@ -1,0 +1,1 @@
+"""Django app that powers the Sharif Food Checker admin panel."""

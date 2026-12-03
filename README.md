@@ -25,6 +25,10 @@ submits a reservation or save action.
 
   The body is the send time in the Jalali calendar, Tehran time (UTC+03:30).
 
+- **Per-user targeting.** When a hall's plan is published, only users who
+  selected that hall in `/selfs` are notified (ntfy still gets every hall).
+  Users redeem an invite code from the panel, and blocked users are skipped.
+
 ## Architecture
 
 ```
@@ -54,31 +58,39 @@ Direct:     Food checker -> ntfy
 | `watcher.py` | the polling loop |
 | `notify.py` | ntfy + Telegram delivery |
 | `telegram_api.py` | Telegram Bot API client |
-| `bot.py` | Telegram webhook front-end |
+| `bot.py` | Telegram command/callback dispatcher and bot runtime |
+| `panel_project/` | Django settings, URLs and WSGI entry point |
+| `panel/` | Django app: models, admin views, templates, delivery services |
 | `foodPlanChecker.py` | CLI entry point (`--once`, `--reset-state`, …) |
 
-## Telegram bot (webhook)
+## Django panel + Telegram webhook
 
-`bot.py` is a small webhook server (standard library only) that:
+`panel_project` is a single-process Django application that serves the admin
+panel, the Telegram webhook and `/healthz` from the same ngrok domain:
 
-- accepts updates at `POST /telegram/webhook`, validating
-  `X-Telegram-Bot-Api-Secret-Token` with a constant-time comparison;
-- **only serves `TELEGRAM_OWNER_ID`** — messages from anyone else are ignored
-  silently (a redeem-code flow can be added later);
-- runs the weekly watcher in-process, so commands can start/stop it;
-- runs slow commands (`/check`, `/refresh`) in a bounded pool of 4 workers and
-  refuses overlapping `/check` runs;
-- drops duplicate Telegram updates by `update_id`;
-- subscribes only to `message` updates (`allowed_updates`), so edited messages
-  are ignored;
-- shuts down gracefully on `SIGTERM` (returns 503 to Telegram so updates are
-  retried, not lost);
-- exposes `GET /healthz` for Docker.
+- `POST /telegram/webhook` validates `X-Telegram-Bot-Api-Secret-Token` with a
+  constant-time comparison, drops duplicate `update_id`s, and hands updates to
+  a bounded 4-worker pool (answering `503` when saturated so Telegram retries);
+- `GET /healthz` reports watcher freshness for Docker;
+- `/` and the panel routes are protected by HTTP Basic Auth validated against
+  `PANEL_USERNAME` / `PANEL_PASSWORD`;
+- the weekly watcher runs in-process, so panel actions and bot commands share
+  one `DiningAuth` session and one `flock` on `/data/.lock`;
+- `allowed_updates` covers `message`, `callback_query` and `poll_answer`.
 
-Using a webhook (instead of long polling) keeps the door open for a Django
-service to take over the same endpoint later.
+### Admin panel
 
-### Commands
+| View | What it does |
+|---|---|
+| **Users** | Search/filter every registered user, see their Jalali join date, invite code and subscribed halls; block or unblock them. |
+| **Invite Codes** | Create auto-generated or custom codes with a max-use count and expiry; track usage and delete old codes (users keep their history). |
+| **Proxy & Bot** | Toggle the Telegram proxy and edit its URL at runtime; save + test the connection without restarting containers. |
+| **Polls** | Publish non-anonymous Telegram polls (2–10 options, optional multi-select) and inspect per-option bars plus a per-user voter table. |
+| **Notices** | Broadcast a title + body to every active user and see delivered/targeted/failed counts. |
+
+### Bot commands
+
+Owner (`TELEGRAM_OWNER_ID`):
 
 | Command | Action |
 |---|---|
@@ -87,10 +99,21 @@ service to take over the same endpoint later.
 | `/start_watch` | start the automatic weekly watcher |
 | `/stop_watch` | stop the automatic weekly watcher |
 | `/reset` | clear the state and start a fresh cycle |
-| `/halls` | list the cached dining halls |
 | `/refresh` | re-fetch the dining-hall list |
 | `/test` | send a test Telegram message |
+| `/selfs` | choose which halls the owner is notified about |
+| `/halls` | list the cached dining halls |
 | `/help` | show the command list |
+
+Invited users:
+
+| Command | Action |
+|---|---|
+| `/start` | start onboarding (asks for an invite code if needed) |
+| `/start CODE` | redeem an invite code in one step |
+| `/selfs` | toggle subscribed dining halls with inline buttons |
+| `/halls` | list the cached dining halls |
+| `/help` | show the user command list |
 
 ## Telegram transport (SOCKS5)
 
@@ -149,10 +172,18 @@ NGROK_AUTHTOKEN=2abc...your-ngrok-token
 WEBHOOK_BASE_URL=https://my-bot.ngrok-free.dev
 
 TELEGRAM_PROXY_URL=socks5h://127.0.0.1:10808
+
+# Admin panel (HTTP Basic Auth on the ngrok domain)
+PANEL_USERNAME=admin
+PANEL_PASSWORD=a-strong-password
 ```
 
 Generate the webhook secret with `openssl rand -hex 32` and paste the result
 into `TELEGRAM_WEBHOOK_SECRET`.
+
+Generate the panel password with `openssl rand -base64 24`. If
+`DJANGO_SECRET_KEY` is left empty, a random key is generated once and stored in
+`DATA_DIR/.django_secret`.
 
 `WEBHOOK_BASE_URL` **must** be `https://` + the same host as `NGROK_DOMAIN`.
 The bot refuses to start if they disagree.
@@ -274,7 +305,9 @@ docker compose run --rm bot python foodPlanChecker.py --once
 | `NGROK_DOMAIN`/`WEBHOOK_BASE_URL` mismatch | Startup fails with an explicit error; make the hosts identical. |
 | `Configuration error: TELEGRAM_WEBHOOK_SECRET must be set` | Set `TELEGRAM_WEBHOOK_SECRET` (or `ALLOW_INSECURE_WEBHOOK=1` for local experiments only). |
 | `permission denied` writing `/data` | The container fixes ownership automatically; ensure `./data` exists and is not on a filesystem that forbids `chown` (e.g. some NFS mounts). |
-| Bot silent for non-owner users | Expected: only `TELEGRAM_OWNER_ID` is served. |
+| Bot silent for a user | They must redeem a valid invite code first; check they are not **Blocked** in the panel. |
+| Panel returns 503 | `PANEL_PASSWORD` is empty in `.env`. |
+| Panel returns 401 repeatedly | Wrong `PANEL_USERNAME`/`PANEL_PASSWORD`; the browser caches Basic Auth, so close the tab or use a private window after changing them. |
 
 ## Network isolation trade-offs (Linux only)
 
@@ -288,14 +321,14 @@ docker compose run --rm bot python foodPlanChecker.py --once
   collisions with other host services are possible — change `WEBHOOK_PORT` if
   needed.
 
-## Tests
+## Validation
 
 ```sh
-.venv/bin/pip install -r requirements.txt pytest
-.venv/bin/python -m pytest
+DATA_DIR=./data .venv/bin/python manage.py check
+DATA_DIR=./data .venv/bin/python manage.py migrate --noinput
 ```
 
-All tests mock the network. Docker Compose is validated with:
+Docker Compose is validated with:
 
 ```sh
 docker compose config --quiet
@@ -308,7 +341,8 @@ python -m venv .venv
 .venv/bin/pip install -r requirements.txt
 DATA_DIR=./data .venv/bin/python foodPlanChecker.py --once
 
-# run the bot locally (needs a public HTTPS tunnel, see above)
+# run the panel + webhook locally (needs a public HTTPS tunnel, see above)
+# this applies migrations and starts Django's threaded server on WEBHOOK_PORT
 DATA_DIR=./data .venv/bin/python bot.py
 ```
 
@@ -317,9 +351,13 @@ container.
 
 ## Assumptions / notes
 
-- **Bot access is owner-only.** `TELEGRAM_OWNER_ID` is the single allowed user;
-  every other user's messages are dropped without a reply. The redeem-code
-  flow is intentionally not implemented yet.
+- **Owner vs invited users.** `TELEGRAM_OWNER_ID` keeps the operational
+  commands. Everyone else must redeem an invite code from the panel, after
+  which they can pick dining halls with `/selfs`. Blocked users get no replies
+  and no notifications.
+- **Proxy is panel-owned.** `TELEGRAM_PROXY_URL` only seeds the panel's
+  `BotSettings` row the first time the database is created; afterwards the
+  value saved in the panel is used for every Telegram call.
 - **The webhook secret is required for a public deployment.** When
   `WEBHOOK_BASE_URL` is set, an empty `TELEGRAM_WEBHOOK_SECRET` is a fatal
   configuration error and the bot refuses to start. Generate one with

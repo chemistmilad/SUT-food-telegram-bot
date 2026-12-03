@@ -1,0 +1,114 @@
+{% extends "panel/base.html" %}
+
+{% block title %}Users · Sharif Food Panel{% endblock %}
+{% block crumb %}Users{% endblock %}
+{% block page_title %}Users{% endblock %}
+{% block page_subtitle %}
+  <div class="subtitle">Everyone who redeemed an invite code, with their dining-hall subscriptions.</div>
+{% endblock %}
+
+{% block header_action %}
+  <a class="btn btn-primary" href="{% url 'invites' %}">＋ New invite code</a>
+{% endblock %}
+
+{% block content %}
+  <div class="stats">
+    <span><strong class="num">{{ totals.all }}</strong> registered</span>
+    <span class="sep">·</span>
+    <span><strong class="num">{{ totals.active }}</strong> active</span>
+    <span class="sep">·</span>
+    <span><strong class="num">{{ totals.blocked }}</strong> blocked</span>
+  </div>
+
+  <div class="card">
+    <div class="card-head">
+      <h2>Registered users</h2>
+      <form method="get" class="actions" style="gap:8px;">
+        <input class="input" type="search" name="q" value="{{ q }}"
+               placeholder="Search name, handle, code or ID" style="width:230px;">
+        <select name="status" class="input" style="width:130px;">
+          <option value="" {% if not status_filter %}selected{% endif %}>All statuses</option>
+          <option value="active" {% if status_filter == 'active' %}selected{% endif %}>Active</option>
+          <option value="blocked" {% if status_filter == 'blocked' %}selected{% endif %}>Blocked</option>
+        </select>
+        <button class="btn" type="submit">Filter</button>
+        {% if q or status_filter %}
+          <a class="btn" href="{% url 'users' %}">Clear</a>
+        {% endif %}
+      </form>
+    </div>
+
+    {% if users %}
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Telegram ID</th>
+              <th>Name</th>
+              <th>Joined</th>
+              <th>Invite code</th>
+              <th>Halls</th>
+              <th>Status</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in users %}
+              <tr>
+                <td class="mono num">{{ row.obj.telegram_id }}</td>
+                <td>
+                  <div class="cell-strong">
+                    {{ row.obj.full_name|default:"—" }}
+                    {% if row.obj.is_owner %}<span class="status status-muted">· owner</span>{% endif %}
+                  </div>
+                  <div class="cell-sub">
+                    {% if row.obj.username %}@{{ row.obj.username }}{% else %}no public handle{% endif %}
+                  </div>
+                </td>
+                <td class="num">{{ row.joined_jalali }}</td>
+                <td class="mono">{{ row.obj.invitation_code|default:"—" }}</td>
+                <td>
+                  <div class="cell-strong num">{{ row.halls|length }} selected</div>
+                  <div class="cell-sub">
+                    {% if row.halls %}{{ row.halls|join:" · " }}{% else %}No halls selected yet{% endif %}
+                  </div>
+                </td>
+                <td>
+                  {% if row.obj.is_blocked %}
+                    <span class="status status-blocked">Blocked</span>
+                  {% else %}
+                    <span class="status status-active">Active</span>
+                  {% endif %}
+                </td>
+                <td style="text-align:right;">
+                  {% if not row.obj.is_owner %}
+                    <form class="inline-form" method="post" action="{% url 'toggle_block' row.obj.pk %}">
+                      {% csrf_token %}
+                      {% if row.obj.is_blocked %}
+                        <button class="btn btn-sm" type="submit">Unblock</button>
+                      {% else %}
+                        <button class="btn btn-sm btn-danger" type="submit">Block</button>
+                      {% endif %}
+                    </form>
+                  {% else %}
+                    <span class="meta">—</span>
+                  {% endif %}
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% elif q or status_filter %}
+      <div class="empty">
+        <strong>No users match this filter</strong>
+        Try a different search term or clear the status filter.
+      </div>
+    {% else %}
+      <div class="empty">
+        <strong>No users yet</strong>
+        Create an invite code and share it — users appear here after they redeem it.
+      </div>
+    {% endif %}
+  </div>
+{% endblock %}

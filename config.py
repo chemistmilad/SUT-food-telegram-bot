@@ -35,6 +35,12 @@ ALLOWED_PROXY_SCHEMES = ("socks5h", "socks5", "socks4a", "socks4", "http", "http
 _TRUE_VALUES = {"1", "true", "yes", "on"}
 _FALSE_VALUES = {"0", "false", "no", "off"}
 
+_runtime_proxy_getter = None
+
+
+def set_runtime_proxy_getter(getter):
+    global _runtime_proxy_getter
+    _runtime_proxy_getter = getter
 
 
 class ConfigError(RuntimeError):
@@ -80,27 +86,34 @@ def _as_bool(name, default):
         return False
     raise ConfigError(f"{name} must be a boolean (1/0), got {raw!r}")
 
-
-def proxy_url():
-    """
-    Return the Telegram proxy URL, or None for a direct connection.
-
-    Only explicit schemes are allowed; socks5h performs proxy-side DNS.
-    """
-    raw = _get("TELEGRAM_PROXY_URL")
+def validate_proxy_url(raw):
+    """Validate and normalize a proxy URL, or return None if blank."""
+    if raw is None:
+        return None
+    raw = raw.strip()
     if not raw:
         return None
-
     parsed = urlparse(raw)
     if parsed.scheme.lower() not in ALLOWED_PROXY_SCHEMES:
         raise ConfigError(
-            "TELEGRAM_PROXY_URL must start with one of "
+            "Proxy URL must start with one of "
             f"{', '.join(ALLOWED_PROXY_SCHEMES)}:// (got {parsed.scheme!r})"
         )
     if not parsed.hostname:
-        raise ConfigError("TELEGRAM_PROXY_URL is missing a host")
+        raise ConfigError("Proxy URL is missing a host")
     return raw
 
+
+def env_proxy_url():
+    """Return initial seed proxy URL from .env (used only before panel settings exist)."""
+    return validate_proxy_url(_get("TELEGRAM_PROXY_URL"))
+
+
+def proxy_url():
+    """Return active proxy URL from the panel settings, or None when disabled."""
+    if _runtime_proxy_getter is not None:
+        return validate_proxy_url(_runtime_proxy_getter())
+    return env_proxy_url()
 
 def telegram_api_base():
     return (_get("TELEGRAM_API_BASE", DEFAULT_TELEGRAM_API_BASE) or "").rstrip("/")
@@ -114,6 +127,16 @@ def owner_id():
     """Return the owner id as a string, or None when unset."""
     return _get("TELEGRAM_OWNER_ID")
 
+def panel_username():
+    return _get("PANEL_USERNAME", "admin")
+
+
+def panel_password():
+    return _get("PANEL_PASSWORD")
+
+
+def django_secret_key():
+    return _get("DJANGO_SECRET_KEY")
 
 def webhook_secret():
     return _get("TELEGRAM_WEBHOOK_SECRET")

@@ -5,15 +5,16 @@ Telegram bot front-end for the food-plan checker, driven by a webhook.
 
 Design notes
 ------------
-* Webhook (not long polling) so a Django project can later take over the same
-  endpoint or share the same URL prefix.
-* Only TELEGRAM_OWNER_ID may use the bot. Messages from anyone else are
-  ignored silently (a redeem-code flow can be added later).
+* Webhook (not long polling). The Django project in ``panel_project`` serves
+  the webhook, the admin panel and ``/healthz`` from one process.
+* TELEGRAM_OWNER_ID keeps the operational commands (``/status``, ``/check``,
+  ``/start_watch``, …). Everyone else must redeem an invite code and then
+  picks dining halls via inline buttons (``/start``, ``/selfs``).
 * The polling loop runs in-process as a ``watcher.Watcher`` thread, so the bot
   can start/stop it without a second process racing on state.json.
 * Delivery goes to ntfy (kept) *and* Telegram, both through the centralized
   clients. Telegram calls honour TELEGRAM_PROXY_URL (SOCKS5).
-* The HTTP server binds to 127.0.0.1 by default; ngrok (host networking)
+* The WSGI server binds to 127.0.0.1 by default; ngrok (host networking)
   forwards the public HTTPS domain to it.
 
 Environment
@@ -28,13 +29,11 @@ Environment
 """
 
 import hmac
-import json
 import logging
-import signal
+import os
 import sys
 import threading
 import time
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import config
 import cycle
@@ -48,8 +47,6 @@ import watcher
 
 logger = logging.getLogger("foodPlanChecker.bot")
 
-WEBHOOK_PATH = config.webhook_path()
-
 MAX_BODY_BYTES = 64 * 1024
 # Bounded pool for slow commands so they never block the webhook handler.
 MAX_WORKERS = 4
@@ -59,31 +56,54 @@ WEBHOOK_RETRY_SECONDS = 15
 WEBHOOK_RETRY_MAX_SECONDS = 300
 
 
-HELP_TEXT = (
-    "🤖 ربات بررسی برنامه غذای هفته بعد\n\n"
+USER_HELP_TEXT = (
+    "🤖 ربات اطلاع‌رسانی برنامه غذای شریف\n\n"
+    "با این ربات فقط برای سلف‌هایی که انتخاب می‌کنید اطلاع‌رسانی می‌گیرید.\n\n"
     "دستورها:\n"
+    "/start — شروع و انتخاب سلف‌ها\n"
+    "/selfs — تغییر سلف‌های انتخابی\n"
+    "/halls — فهرست همه سلف‌ها\n"
+    "/help — همین راهنما\n"
+)
+
+# Owner-only operational commands.
+OWNER_HELP_TEXT = (
+    "🤖 پنل مدیریت ربات برنامه غذای شریف\n\n"
+    "دستورهای مدیریتی:\n"
     "/status — وضعیت فعلی\n"
     "/check — بررسی فوری همه سلف‌ها\n"
     "/start_watch — شروع بررسی خودکار\n"
     "/stop_watch — توقف بررسی خودکار\n"
     "/reset — شروع دوره جدید (پاک کردن وضعیت)\n"
-    "/halls — فهرست سلف‌ها\n"
     "/refresh — به‌روزرسانی فهرست سلف‌ها\n"
-    "/test — ارسال پیام آزمایشی\n"
-    "/help — همین راهنما"
+    "/test — ارسال پیام آزمایشی\n\n"
+    "دستورهای کاربری:\n"
+    "/selfs — انتخاب سلف‌های مورد نظر\n"
+    "/halls — فهرست سلف‌ها\n"
+    "/help — همین راهنما\n"
 )
 
-COMMANDS = [
+# Commands shown to every registered user.
+USER_COMMANDS = [
+    {"command": "start", "description": "شروع و انتخاب سلف‌ها"},
+    {"command": "selfs", "description": "تغییر سلف‌های انتخابی"},
+    {"command": "halls", "description": "فهرست سلف‌ها"},
+    {"command": "help", "description": "راهنما"},
+]
+
+# Additional commands visible only in the owner's chat.
+OWNER_ONLY_COMMANDS = [
     {"command": "status", "description": "وضعیت فعلی"},
     {"command": "check", "description": "بررسی فوری همه سلف‌ها"},
     {"command": "start_watch", "description": "شروع بررسی خودکار"},
     {"command": "stop_watch", "description": "توقف بررسی خودکار"},
     {"command": "reset", "description": "شروع دوره جدید"},
-    {"command": "halls", "description": "فهرست سلف‌ها"},
     {"command": "refresh", "description": "به‌روزرسانی فهرست سلف‌ها"},
     {"command": "test", "description": "پیام آزمایشی"},
-    {"command": "help", "description": "راهنما"},
 ]
+
+# Backwards-compatible alias: the full owner menu.
+COMMANDS = USER_COMMANDS + OWNER_ONLY_COMMANDS
 
 
 def _owner_id():
@@ -212,10 +232,10 @@ class BotService:
 
     def start_watcher(self):
         with self._lock:
-            self._watcher_expected = True
-            self._watcher_stopped = False
             if self.watcher is None:
                 self.watcher = watcher.Watcher(self.ensure_auth())
+            self._watcher_expected = True
+            self._watcher_stopped = False
             return self.watcher.start()
 
     def stop_watcher(self):
@@ -287,9 +307,9 @@ class BotService:
 SERVICE = BotService()
 
 
-def _reply(chat_id, text):
+def _reply(chat_id, text, reply_markup=None):
     try:
-        telegram_api.send_message(chat_id, text)
+        telegram_api.send_message(chat_id, text, reply_markup=reply_markup)
     except Exception as exc:
         logger.error("Could not reply to %s: %s", chat_id, exc)
 
@@ -372,17 +392,65 @@ def _refresh_job(chat_id):
         _reply_long(chat_id, f"✅ {len(selfs)} سلف ذخیره شد.")
     except Exception as exc:
         _reply_long(chat_id, f"❌ خطا در به‌روزرسانی: {exc}")
+def _panel_services():
+    import panel.services as services
+    return services
 
 
-def handle_command(chat_id, text):
-    """Dispatch one owner message. ``text`` is the raw message text."""
+def _send_selfs_picker(chat_id, user_id):
+    selfs = state.load_selfs()
+    if not selfs:
+        try:
+            selfs = dining_auth.get_selfs(SERVICE.ensure_auth())
+        except Exception:
+            selfs = []
+    if not selfs:
+        _reply(chat_id, "فهرست سلف‌ها هنوز آماده نیست؛ کمی بعد /selfs را بزنید.")
+        return
+    try:
+        markup = _panel_services().build_selfs_keyboard(user_id, selfs)
+    except Exception as exc:
+        logger.error("Could not build the dining-hall keyboard: %s", exc)
+        _reply(chat_id, "❌ ساخت فهرست سلف‌ها ناموفق بود؛ دوباره تلاش کنید.")
+        return
+    _reply(
+        chat_id,
+        "🍽 سلف‌هایی که می‌خواهید اطلاع‌رسانی آن‌ها را دریافت کنید انتخاب نمایید:",
+        reply_markup=markup,
+    )
+
+
+def handle_user_command(chat_id, user_id, text):
     parts = (text or "").strip().split()
     if not parts:
         return
     command = parts[0].split("@", 1)[0].lower()
 
-    if command in ("/start", "/help"):
-        _reply_long(chat_id, HELP_TEXT)
+    if command in ("/start", "/selfs"):
+        _send_selfs_picker(chat_id, user_id)
+        return
+    if command == "/halls":
+        _reply_long(chat_id, SERVICE.halls_text())
+        return
+    if command == "/help":
+        _reply_long(chat_id, USER_HELP_TEXT)
+        return
+    _reply(chat_id, "دستور ناشناخته. /selfs یا /help را بزنید.")
+
+
+def handle_command(chat_id, text):
+    """Owner command dispatcher (keeps all existing owner commands + /selfs)."""
+    parts = (text or "").strip().split()
+    if not parts:
+        return
+    command = parts[0].split("@", 1)[0].lower()
+
+    if command == "/start":
+        _reply_long(chat_id, OWNER_HELP_TEXT)
+        _send_selfs_picker(chat_id, chat_id)
+        return
+    if command == "/selfs":
+        _send_selfs_picker(chat_id, chat_id)
         return
 
     if command == "/status":
@@ -393,13 +461,22 @@ def handle_command(chat_id, text):
         _reply_long(chat_id, SERVICE.halls_text())
         return
 
+    if command == "/help":
+        _reply_long(chat_id, OWNER_HELP_TEXT)
+        return
+
     if command == "/check":
         _reply_long(chat_id, "⏳ در حال بررسی همه سلف‌ها…")
         WORKERS.submit(_check_job, chat_id)
         return
 
     if command == "/start_watch":
-        started = SERVICE.start_watcher()
+        try:
+            started = SERVICE.start_watcher()
+        except Exception as exc:
+            logger.error("Could not start watcher: %s", exc)
+            _reply_long(chat_id, f"❌ شروع بررسی خودکار ناموفق بود: {exc}")
+            return
         _reply_long(
             chat_id,
             "▶️ بررسی خودکار روشن شد." if started else "بررسی خودکار از قبل روشن است.",
@@ -437,26 +514,60 @@ def handle_command(chat_id, text):
 
     _reply_long(chat_id, "دستور ناشناخته. /help را بزنید.")
 
-
 def _handle_update(update):
-    """Dispatch one message update without the duplicate check."""
-    # Only "message" updates are requested (see set_webhook's allowed_updates),
-    # so edited messages never arrive and are deliberately not handled.
+    services = _panel_services()
+
+    poll_answer = update.get("poll_answer")
+    if poll_answer:
+        services.record_poll_answer(poll_answer)
+        return
+
+    cb = update.get("callback_query")
+    if cb:
+        sender = cb.get("from") or {}
+        user_id = sender.get("id")
+        msg = cb.get("message") or {}
+        chat_id = (msg.get("chat") or {}).get("id")
+        message_id = msg.get("message_id")
+        data = cb.get("data") or ""
+        if user_id is None or services.is_user_blocked(user_id):
+            telegram_api.answer_callback_query(cb["id"])
+            return
+        services.handle_selfs_callback(
+            cb["id"], user_id, chat_id, message_id, data, state.load_selfs() or []
+        )
+        return
+
     message = update.get("message") or {}
     chat = message.get("chat") or {}
     sender = message.get("from") or {}
     chat_id = chat.get("id")
-    text = message.get("text")
-
-    if chat_id is None or not text:
+    user_id = sender.get("id")
+    text = (message.get("text") or "").strip()
+    if chat_id is None or user_id is None or not text:
         return
 
-    if not _is_owner(sender.get("id")):
-        logger.info("Ignoring message from non-owner user %s", sender.get("id"))
+    if _is_owner(user_id):
+        services.ensure_owner_user(sender)
+        handle_command(chat_id, text)
         return
 
-    handle_command(chat_id, text)
+    status, reply_text = services.authorize_or_redeem(sender, text)
+    if status == "blocked":
+        return
+    if status == "prompt":
+        _reply(chat_id, reply_text)
+        return
+    if status == "error":
+        _reply(chat_id, reply_text)
+        return
+    if status == "redeemed":
+        _reply(chat_id, reply_text)
+        _send_selfs_picker(chat_id, user_id)
+        return
 
+    # Active invited user
+    handle_user_command(chat_id, user_id, text)
 
 def process_update(update):
     """Handle one Telegram update. Non-owner updates are ignored silently."""
@@ -514,118 +625,6 @@ def _health_status():
     return (200 if healthy else 503), payload
 
 
-class WebhookHandler(BaseHTTPRequestHandler):
-    """Minimal webhook endpoint. Telegram posts JSON updates here."""
-
-    server_version = "FoodPlanBot/1.0"
-    # socketserver applies this to the connection socket, so a client that
-    # stalls mid-request cannot hold a handler thread forever.
-    timeout = 10
-
-    def _respond(self, status, payload=None):
-        body = b""
-        if payload is not None:
-            body = json.dumps(payload).encode("utf-8")
-        self.send_response(status)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        if body:
-            self.wfile.write(body)
-
-    def do_GET(self):
-        # Only /healthz is served; everything else 404s.
-        if self.path == "/healthz":
-            status, payload = _health_status()
-            self._respond(status, payload)
-            return
-        self._respond(404, {"ok": False})
-
-    def do_PUT(self):
-        self._respond(405, {"ok": False})
-
-    def do_DELETE(self):
-        self._respond(405, {"ok": False})
-
-    def do_PATCH(self):
-        self._respond(405, {"ok": False})
-
-    def do_HEAD(self):
-        self._respond(405, {"ok": False})
-
-    def _secret_ok(self):
-        """Constant-time comparison of the Telegram secret header."""
-        expected = config.webhook_secret()
-        if not expected:
-            # No secret configured: the endpoint is open. This is reported as
-            # a warning at startup; see config.validate_webhook_config().
-            return True
-        received = self.headers.get("X-Telegram-Bot-Api-Secret-Token", "")
-        return hmac.compare_digest(received.encode(), expected.encode())
-
-    def do_POST(self):
-        if self.path != WEBHOOK_PATH:
-            self._respond(404, {"ok": False})
-            return
-
-        if _SHUTDOWN.is_set():
-            # Ask Telegram to retry later instead of dropping the update.
-            self._respond(503, {"ok": False})
-            return
-
-        # Reject unauthorized callers before any command work happens.
-        if not self._secret_ok():
-            logger.warning("Rejected webhook call with bad secret")
-            self._respond(403, {"ok": False})
-            return
-
-        try:
-            length = int(self.headers.get("Content-Length", "0"))
-        except ValueError:
-            length = 0
-        if length <= 0:
-            self._respond(400, {"ok": False})
-            return
-        if length > MAX_BODY_BYTES:
-            self._respond(413, {"ok": False})
-            return
-
-        raw = self.rfile.read(length)
-        try:
-            update = json.loads(raw.decode("utf-8"))
-        except (ValueError, UnicodeDecodeError):
-            self._respond(400, {"ok": False})
-            return
-        if not isinstance(update, dict):
-            self._respond(400, {"ok": False})
-            return
-
-        # Acknowledge only after the update has been accepted by the worker
-        # pool. If the pool is saturated, answer 503 so Telegram retries
-        # instead of acknowledging work we cannot run.
-        update_id = update.get("update_id")
-        if SEEN_UPDATES.is_seen(update_id):
-            logger.info("Ignoring duplicate update %s", update_id)
-            self._respond(200, {"ok": True})
-            return
-
-        if not WORKERS.submit(_safe_process, update):
-            logger.warning(
-                "Worker pool saturated; asking Telegram to retry update %s",
-                update_id,
-            )
-            self._respond(503, {"ok": False})
-            return
-
-        # Marked only after a successful submission, so a 503 leaves the
-        # update eligible for Telegram's retry.
-        SEEN_UPDATES.mark_seen(update_id)
-        self._respond(200, {"ok": True})
-
-    def log_message(self, fmt, *args):
-        logger.debug("webhook %s - %s", self.address_string(), fmt % args)
-
-
 def _safe_process(update):
     try:
         _handle_update(update)
@@ -648,7 +647,14 @@ def register_webhook():
     logger.info("Webhook registered at %s", url)
 
     try:
-        telegram_api.set_my_commands(COMMANDS)
+        # Default menu: user-facing commands only.
+        telegram_api.set_my_commands(USER_COMMANDS)
+        if config.owner_id():
+            # Owner chat: full operational menu.
+            telegram_api.set_my_commands(
+                COMMANDS,
+                scope={"type": "chat", "chat_id": config.owner_id()},
+            )
     except Exception as exc:
         logger.warning("Could not set command menu: %s", exc)
 
@@ -681,19 +687,77 @@ def register_webhook_with_retry(stop_event):
             return
         delay = min(delay * 2, WEBHOOK_RETRY_MAX_SECONDS)
 
+_RUNTIME_STARTED = False
+_RUNTIME_LOCK = threading.Lock()
 
-def _install_signal_handlers():
-    """Trigger graceful shutdown on SIGTERM/SIGINT (Docker stop)."""
 
-    def _handler(signum, frame):
-        logger.info("Received signal %s; shutting down", signum)
-        _SHUTDOWN.set()
+def startup_bot_runtime():
+    """Start watcher and webhook registration once inside the WSGI process."""
+    global _RUNTIME_STARTED
+    with _RUNTIME_LOCK:
+        if _RUNTIME_STARTED:
+            return
+        telegram_api.install_token_redaction_filter()
+        state.prepare_data_dir()
+        state.acquire_instance_lock()
 
-    signal.signal(signal.SIGTERM, _handler)
-    signal.signal(signal.SIGINT, _handler)
+        services = _panel_services()
+        services.bootstrap_settings()
+        config.set_runtime_proxy_getter(services.get_active_proxy_url)
+        notify.set_subscribers_getter(services.get_subscribed_chat_ids)
+        # A 403 from Telegram means the user blocked the bot: mark them so the
+        # panel reflects reality and future fan-out skips them.
+        notify.set_delivery_error_handler(services.mark_user_unreachable)
 
+        for warning in config.validate_webhook_config():
+            logger.warning("%s", warning)
+
+        try:
+            me = telegram_api.get_me()
+            logger.info("Bot @%s ready", me.get("username"))
+        except Exception as exc:
+            logger.warning("Initial getMe check failed (%s); continuing", exc)
+
+        try:
+            SERVICE.start_watcher()
+        except Exception as exc:
+            # A missing dining credential must not take the panel down; the
+            # owner can fix it and start the watcher from /start_watch.
+            logger.error("Could not start watcher: %s", exc)
+        threading.Thread(
+            target=register_webhook_with_retry,
+            args=(_SHUTDOWN,),
+            daemon=True,
+            name="webhook-registrar",
+        ).start()
+        _RUNTIME_STARTED = True
+
+
+_SHUTDOWN_DONE = False
+_SHUTDOWN_DONE_LOCK = threading.Lock()
+
+
+def shutdown_bot_runtime():
+    """Idempotent graceful shutdown (called from atexit and SIGTERM)."""
+    global _SHUTDOWN_DONE
+    with _SHUTDOWN_DONE_LOCK:
+        if _SHUTDOWN_DONE:
+            return
+        _SHUTDOWN_DONE = True
+    _SHUTDOWN.set()
+    SERVICE.stop_watcher()
+    WORKERS.join(timeout=15.0)
+    telegram_api.close_sessions()
+    state.release_instance_lock()
 
 def main():
+    """
+    Local entry point.
+
+    Production runs ``panel_project.wsgi`` under gunicorn (see Dockerfile).
+    This helper boots the same Django application (panel + webhook + healthz)
+    with Django's threaded development server for local runs.
+    """
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(message)s",
@@ -704,98 +768,18 @@ def main():
     # redaction filter to the freshly configured ones.
     telegram_api.install_token_redaction_filter()
 
-    state.prepare_data_dir()
+    os.environ.setdefault("DJANGO_SETTINGS_MODULE", "panel_project.settings")
+    import django
 
-    # One long-running process per data directory: a second bot would race on
-    # state.json and double-check the same dining halls.
-    try:
-        state.acquire_instance_lock()
-    except RuntimeError as exc:
-        logger.error("%s", exc)
-        return 1
+    django.setup()
 
-    try:
-        if not config.telegram_token():
-            logger.error("TELEGRAM_BOT_TOKEN is required")
-            return 1
-        if not config.owner_id():
-            logger.error("TELEGRAM_OWNER_ID is required")
-            return 1
+    from django.core.management import execute_from_command_line
 
-        # Fail fast on an invalid proxy URL instead of at the first call.
-        ok, message = config.describe_proxy()
-        if not ok:
-            logger.error("Invalid TELEGRAM_PROXY_URL: %s", message)
-            return 1
-        logger.info("Telegram transport: %s", message)
-
-        # Fail fast on invalid numeric/boolean settings too.
-        config.poll_interval()
-        config.debug_dump()
-
-        for warning in config.validate_webhook_config():
-            logger.warning("%s", warning)
-    except config.ConfigError as exc:
-        logger.error("Configuration error: %s", exc)
-        return 1
-
-    _install_signal_handlers()
-
-    try:
-        me = telegram_api.get_me()
-        logger.info("Bot @%s ready", me.get("username"))
-    except Exception as exc:
-        logger.error("Could not reach Telegram: %s", exc)
-        return 1
-
-    # Start the weekly watcher; the bot can pause/resume it at runtime.
-    try:
-        SERVICE.start_watcher()
-    except Exception as exc:
-        logger.error("Could not start watcher: %s", exc)
-
-    # Register the webhook in the background so ngrok/Telegram hiccups do not
-    # block startup or restart the watcher.
-    threading.Thread(
-        target=register_webhook_with_retry,
-        args=(_SHUTDOWN,),
-        daemon=True,
-        name="webhook-registrar",
-    ).start()
-
-    server = ThreadingHTTPServer(
-        (config.webhook_host(), config.webhook_port()),
-        WebhookHandler,
-    )
-    server.daemon_threads = True
-    logger.info(
-        "Listening on %s:%s%s",
-        config.webhook_host(),
-        config.webhook_port(),
-        WEBHOOK_PATH,
-    )
-
-    server_thread = threading.Thread(
-        target=server.serve_forever,
-        name="webhook-server",
-        daemon=True,
-    )
-    server_thread.start()
-
-    try:
-        while not _SHUTDOWN.wait(timeout=1.0):
-            pass
-    except KeyboardInterrupt:
-        _SHUTDOWN.set()
-    finally:
-        logger.info("Shutting down")
-        server.shutdown()
-        server.server_close()
-        SERVICE.stop_watcher()
-        WORKERS.join(timeout=15.0)
-        telegram_api.close_sessions()
-        state.release_instance_lock()
-
+    bind = f"{config.webhook_host()}:{config.webhook_port()}"
+    logger.info("Applying database migrations")
+    execute_from_command_line(["bot.py", "migrate", "--noinput"])
+    logger.info("Starting panel + webhook on %s (runserver --noreload)", bind)
+    execute_from_command_line(["bot.py", "runserver", bind, "--noreload"])
     return 0
 
 

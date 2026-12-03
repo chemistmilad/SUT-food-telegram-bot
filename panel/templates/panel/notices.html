@@ -1,0 +1,83 @@
+{% extends "panel/base.html" %}
+
+{% block title %}Notices · Sharif Food Panel{% endblock %}
+{% block crumb %}Notices{% endblock %}
+{% block page_title %}Notices{% endblock %}
+{% block page_subtitle %}
+  <div class="subtitle">Broadcast a one-off announcement to every active user.</div>
+{% endblock %}
+
+{% block header_action %}
+  <a class="btn" href="{% url 'polls' %}">Create a poll</a>
+{% endblock %}
+
+{% block content %}
+  <div class="card">
+    <div class="card-head">
+      <h2>New notice</h2>
+      <span class="meta">Will be delivered to {{ recipient_count }} active user{{ recipient_count|pluralize }}.</span>
+    </div>
+    <form method="post" class="form-grid">
+      {% csrf_token %}
+      <div class="field wide">
+        <label class="label" for="title">Title</label>
+        <input class="input" id="title" name="title" maxlength="200"
+               placeholder="اطلاعیه مهم" required>
+      </div>
+      <div class="field wide">
+        <label class="label" for="body">Message</label>
+        <textarea class="textarea" id="body" name="body"
+                  placeholder="متن اطلاعیه…" required></textarea>
+      </div>
+      <div class="field wide">
+        <div class="actions">
+          <button class="btn btn-primary" type="submit">Publish notice</button>
+        </div>
+      </div>
+    </form>
+  </div>
+
+  <div class="card">
+    <div class="card-head">
+      <h2>Past notices</h2>
+      <span class="meta">{{ notices|length }} total</span>
+    </div>
+
+    {% if notices %}
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Title</th>
+              <th>Message</th>
+              <th>Delivery</th>
+              <th>Created</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in notices %}
+              <tr>
+                <td class="cell-strong">{{ row.obj.title }}</td>
+                <td style="max-width:420px;">
+                  <div class="cell-sub" style="white-space:pre-wrap;">{{ row.obj.body }}</div>
+                </td>
+                <td class="num">
+                  <div class="cell-strong">{{ row.obj.delivered_count }} / {{ row.obj.targeted_count }} delivered</div>
+                  {% if row.obj.failed_count %}
+                    <div class="cell-sub">{{ row.obj.failed_count }} failed</div>
+                  {% endif %}
+                </td>
+                <td class="num">{{ row.created_jalali }}</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <div class="empty">
+        <strong>No notices yet</strong>
+        Publish an announcement above and its delivery counts will appear here.
+      </div>
+    {% endif %}
+  </div>
+{% endblock %}

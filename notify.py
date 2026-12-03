@@ -25,6 +25,32 @@ logger = logging.getLogger("foodPlanChecker.notify")
 REQUEST_TIMEOUT = (5, 15)
 MAX_ATTEMPTS = 3
 
+_subscribers_getter = None
+_delivery_error_handler = None
+
+
+def set_subscribers_getter(getter):
+    global _subscribers_getter
+    _subscribers_getter = getter
+
+
+def set_delivery_error_handler(handler):
+    """
+    Register a callback invoked as ``handler(chat_id, exc)`` when a Telegram
+    delivery fails. The panel uses it to mark users who blocked the bot (403).
+    """
+    global _delivery_error_handler
+    _delivery_error_handler = handler
+
+
+def _report_delivery_error(chat_id, exc):
+    if _delivery_error_handler is None:
+        return
+    try:
+        _delivery_error_handler(chat_id, exc)
+    except Exception as handler_exc:  # never let bookkeeping break delivery
+        logger.debug("Delivery error handler failed: %s", handler_exc)
+
 
 def is_configured():
     """Return True when NTFY_URL and NTFY_TOPIC are both set."""
@@ -184,6 +210,24 @@ def send_telegram(text):
         logger.error("Telegram message failed: %s", exc)
         return False
 
+def send_telegram_to_users(chat_ids, text):
+    """Send text to a list of chat IDs. Returns (delivered, failed)."""
+    if not config.telegram_token():
+        return 0, len(chat_ids)
+    import telegram_api
+    delivered = 0
+    failed = 0
+    for chat_id in chat_ids:
+        if chat_id is None:
+            continue
+        try:
+            telegram_api.send_message(chat_id, text)
+            delivered += 1
+        except Exception as exc:
+            failed += 1
+            logger.error("Telegram message to %s failed: %s", chat_id, exc)
+            _report_delivery_error(chat_id, exc)
+    return delivered, failed
 
 def broadcast(title, body, priority="default", tags=None):
     """
@@ -208,15 +252,26 @@ def broadcast(title, body, priority="default", tags=None):
 
     return {"ntfy": ntfy_ok, "telegram": telegram_ok}
 
-
-def announce_published(self_name, sent_at):
-    """
-    Announce a published dining hall on every configured channel.
-
-    Persian title plus the Jalali send time, matching the ntfy format.
-    Returns a dict describing which channels succeeded.
-    """
+def announce_published(self_name, sent_at, self_id=None):
+    """Announce a published dining hall to ntfy and subscribed Telegram users."""
     title = f'برنامه هفته بعد "{self_name}" بارگذاری شد!'
     body = timeutil.format_jalali_datetime(sent_at)
+    ntfy_ok = send(title, body, priority=5, tags=["fork_and_knife"])
 
-    return broadcast(title, body, priority=5, tags=["fork_and_knife"])
+    if self_id is not None and _subscribers_getter is not None:
+        chat_ids = list(_subscribers_getter(str(self_id)))
+        delivered, _ = send_telegram_to_users(chat_ids, f"{title}\n{body}")
+        return {
+            "ntfy": ntfy_ok,
+            "telegram": delivered > 0,
+            "telegram_targeted": len(chat_ids),
+            "telegram_delivered": delivered,
+        }
+
+    telegram_ok = send_telegram(f"{title}\n{body}")
+    return {
+        "ntfy": ntfy_ok,
+        "telegram": telegram_ok,
+        "telegram_targeted": 1 if _telegram_configured() else 0,
+        "telegram_delivered": 1 if telegram_ok else 0,
+    }

@@ -1,0 +1,94 @@
+{% extends "panel/base.html" %}
+
+{% block title %}Polls · Sharif Food Panel{% endblock %}
+{% block crumb %}Polls{% endblock %}
+{% block page_title %}Polls{% endblock %}
+{% block page_subtitle %}
+  <div class="subtitle">Non-anonymous Telegram polls with per-user vote tracking.</div>
+{% endblock %}
+
+{% block header_action %}
+  <a class="btn" href="{% url 'notices' %}">Send a notice</a>
+{% endblock %}
+
+{% block content %}
+  <div class="card">
+    <div class="card-head">
+      <h2>New poll</h2>
+      <span class="meta">Will be delivered to {{ recipient_count }} active user{{ recipient_count|pluralize }}.</span>
+    </div>
+    <form method="post" class="form-grid">
+      {% csrf_token %}
+      <div class="field wide">
+        <label class="label" for="question">Question</label>
+        <input class="input" id="question" name="question" maxlength="300"
+               placeholder="کدام سلف را برای هفته آینده ترجیح می‌دهید؟" required>
+      </div>
+      <div class="field wide">
+        <label class="label" for="options">Answer options</label>
+        <textarea class="textarea" id="options" name="options"
+                  placeholder="One option per line (2–10 options)" required></textarea>
+        <span class="hint">One option per line. Between 2 and 10 options, 100 characters each.</span>
+      </div>
+      <div class="field wide">
+        <label class="check">
+          <input type="checkbox" name="allows_multiple">
+          Allow multiple selections
+        </label>
+      </div>
+      <div class="field wide">
+        <div class="actions">
+          <button class="btn btn-primary" type="submit">Publish poll</button>
+        </div>
+      </div>
+    </form>
+  </div>
+
+  <div class="card">
+    <div class="card-head">
+      <h2>Published polls</h2>
+      <span class="meta">{{ polls|length }} total</span>
+    </div>
+
+    {% if polls %}
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Question</th>
+              <th>Options</th>
+              <th>Delivery</th>
+              <th>Created</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for poll in polls %}
+              <tr>
+                <td>
+                  <div class="cell-strong">{{ poll.question }}</div>
+                  {% if poll.allows_multiple_answers %}
+                    <div class="cell-sub">Multiple answers allowed</div>
+                  {% endif %}
+                </td>
+                <td class="num">{{ poll.options|length }}</td>
+                <td class="num">
+                  {{ poll.sent_count }} / {{ poll.targeted_count }} sent
+                </td>
+                <td class="num">{{ poll.created_at|date:"Y-m-d H:i" }}</td>
+                <td style="text-align:right;">
+                  <a class="btn btn-sm" href="{% url 'poll_detail' poll.pk %}">View results</a>
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <div class="empty">
+        <strong>No polls yet</strong>
+        Publish your first poll above to collect opinions from your users.
+      </div>
+    {% endif %}
+  </div>
+{% endblock %}

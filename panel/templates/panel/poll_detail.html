@@ -1,0 +1,87 @@
+{% extends "panel/base.html" %}
+
+{% block title %}Poll results · Sharif Food Panel{% endblock %}
+{% block crumb %}Polls · Results{% endblock %}
+{% block page_title %}Poll results{% endblock %}
+{% block page_subtitle %}
+  <div class="subtitle">{{ poll.question }}</div>
+{% endblock %}
+
+{% block header_action %}
+  <a class="btn" href="{% url 'polls' %}">Back to polls</a>
+{% endblock %}
+
+{% block content %}
+  <div class="stats">
+    <span><strong class="num">{{ poll.sent_count }}</strong> of
+      <strong class="num">{{ poll.targeted_count }}</strong> delivered</span>
+    <span class="sep">·</span>
+    <span><strong class="num">{{ total_interacted }}</strong> voters</span>
+    <span class="sep">·</span>
+    <span>{{ poll.options|length }} options</span>
+    <span class="sep">·</span>
+    <span>Created {{ poll.created_at|date:"Y-m-d H:i" }}</span>
+  </div>
+
+  <div class="card">
+    <div class="card-head">
+      <h2>Option breakdown</h2>
+      <span class="meta">Percentages are of voters, not of total selections.</span>
+    </div>
+    <div class="bars">
+      {% for stat in option_stats %}
+        <div class="bar-row">
+          <div class="bar-head">
+            <span class="cell-strong">{{ stat.label }}</span>
+            <span class="bar-count num">{{ stat.count }} votes · {{ stat.pct }}%</span>
+          </div>
+          <div class="bar-track">
+            <div class="bar-fill" style="width: {{ stat.pct }}%;"></div>
+          </div>
+        </div>
+      {% endfor %}
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-head">
+      <h2>Voters</h2>
+      <span class="meta">{{ voter_rows|length }} response{{ voter_rows|length|pluralize }}</span>
+    </div>
+
+    {% if voter_rows %}
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Telegram ID</th>
+              <th>Name</th>
+              <th>Chosen option(s)</th>
+              <th>Voted</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in voter_rows %}
+              <tr>
+                <td class="mono num">{{ row.user.telegram_id }}</td>
+                <td>
+                  <div class="cell-strong">{{ row.user.full_name|default:"—" }}</div>
+                  <div class="cell-sub">
+                    {% if row.user.username %}@{{ row.user.username }}{% else %}no public handle{% endif %}
+                  </div>
+                </td>
+                <td>{{ row.chosen }}</td>
+                <td class="num">{{ row.voted_jalali }}</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <div class="empty">
+        <strong>No votes yet</strong>
+        Votes appear here as users answer the poll in Telegram.
+      </div>
+    {% endif %}
+  </div>
+{% endblock %}
