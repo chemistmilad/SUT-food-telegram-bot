@@ -14,8 +14,8 @@ Design notes
   can start/stop it without a second process racing on state.json.
 * Delivery goes to ntfy (kept) *and* Telegram, both through the centralized
   clients. Telegram calls honour TELEGRAM_PROXY_URL (SOCKS5).
-* The WSGI server binds to 127.0.0.1 by default; ngrok (host networking)
-  forwards the public HTTPS domain to it.
+* The WSGI server binds to 127.0.0.1 by default; ngrok (host networking) or
+  your own reverse proxy forwards the public HTTPS domain to it.
 
 Environment
 -----------

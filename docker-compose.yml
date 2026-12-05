@@ -1,12 +1,18 @@
 # Deployment assumptions
 # ----------------------
 # * Native Linux Docker Engine.
-# * ngrok exposes the webhook through a static HTTPS domain.
+# * The webhook is exposed either through an ngrok static HTTPS domain or
+#   through your own domain (reverse proxy in front of 127.0.0.1:8080).
 #
 # The bot and checker use `network_mode: host` so they can reach the host's
 # loopback proxy (127.0.0.1:10808) without publishing the proxy. With host
 # networking, `ports:` and `networks:` are not allowed, so the webhook server
-# binds to 127.0.0.1:8080 and ngrok forwards to it.
+# binds to 127.0.0.1:8080 and either ngrok or your reverse proxy forwards to it.
+#
+# The ngrok service lives in the "ngrok" profile, so it is only started when
+# explicitly requested. `./start.sh` enables that profile automatically when
+# NGROK_DOMAIN is set in .env and skips it (no image pull, no container) when
+# you use your own domain.
 
 services:
   # Telegram webhook bot. Runs the weekly watcher in-process and accepts
@@ -37,7 +43,10 @@ services:
         max-size: "10m"
         max-file: "3"
 
-  # ngrok: public HTTPS -> local webhook. Uses the static domain from .env.
+  # ngrok: public HTTPS -> local webhook. Only started with the "ngrok"
+  # profile (./start.sh adds it automatically when NGROK_DOMAIN is set).
+  # Leave NGROK_DOMAIN empty in .env to use your own domain and skip this
+  # service entirely.
   #
   # A v3 config file is used instead of CLI flags so the static domain and
   # upstream are unambiguous across ngrok agent versions. NGROK_AUTHTOKEN is
@@ -46,6 +55,7 @@ services:
   ngrok:
     # Pinned to a specific agent release instead of a moving tag.
     image: ngrok/ngrok:latest
+    profiles: ["ngrok"]
     restart: unless-stopped
     network_mode: host
     security_opt: ["no-new-privileges:true"]

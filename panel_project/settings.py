@@ -30,8 +30,8 @@ ALLOWED_HOSTS = ["127.0.0.1", "localhost"]
 if config.ngrok_domain():
     ALLOWED_HOSTS.append(config.ngrok_domain())
 if config.webhook_base_url():
-    # ngrok forwards the public host; keep it allowed even when NGROK_DOMAIN
-    # is not set separately.
+    # The public host may come from ngrok or from an own domain/reverse proxy;
+    # allow it either way.
     base_host = urlparse(config.webhook_base_url()).hostname
     if base_host and base_host not in ALLOWED_HOSTS:
         ALLOWED_HOSTS.append(base_host)

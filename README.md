@@ -32,17 +32,21 @@ submits a reservation or save action.
 ## Architecture
 
 ```
-Incoming:   Telegram -> ngrok static HTTPS domain -> Python webhook (127.0.0.1:8080)
+Incoming:   Telegram -> public HTTPS (own domain or ngrok) -> Python webhook (127.0.0.1:8080)
 Outgoing:   Python Telegram client -> SOCKS5 proxy (127.0.0.1:10808) -> Telegram API
 Direct:     Food checker -> Sharif dining website
 Direct:     Food checker -> ntfy
 ```
 
-- **One image, three services.** `bot` (webhook + watcher), `ngrok` (tunnel),
-  and an optional `food-checker` profile.
+- **One image, two/three services.** `bot` (webhook + watcher), an optional
+  `ngrok` tunnel, and an optional `food-checker` profile.
 - **Host networking.** `bot` and `ngrok` use `network_mode: host` so they can
   reach the host's loopback SOCKS5 proxy without publishing it. The webhook
-  server binds to `127.0.0.1:8080`; ngrok forwards the public domain to it.
+  server binds to `127.0.0.1:8080`; ngrok or your own reverse proxy forwards
+  the public domain to it.
+- **ngrok is optional.** It lives in the `ngrok` Compose profile and is only
+  started when `NGROK_DOMAIN` is set. With your own domain in
+  `WEBHOOK_BASE_URL`, `./start.sh` does not pull or run the ngrok image.
 - **One shared watcher.** Only the `bot` service runs the polling loop.
 - **Privilege drop happens before gunicorn.** `entrypoint.py` runs migrations
   as root, chowns `/data`, then drops to the volume owner (or
@@ -70,7 +74,7 @@ Direct:     Food checker -> ntfy
 ## Django panel + Telegram webhook
 
 `panel_project` is a single-process Django application that serves the admin
-panel, the Telegram webhook and `/healthz` from the same ngrok domain:
+panel, the Telegram webhook and `/healthz` from the same public domain:
 
 - `POST /telegram/webhook` validates `X-Telegram-Bot-Api-Secret-Token` with a
   constant-time comparison, drops duplicate `update_id`s, and hands updates to
@@ -158,7 +162,27 @@ because ngrok does not understand the curl-style `socks5h` scheme).
 
 ## Deployment (Linux + Docker Compose)
 
-### 1. Get an ngrok static domain and authtoken
+### 1. Choose the public HTTPS endpoint
+
+Pick **one** of the two options below.
+
+#### Option A - your own domain (no ngrok)
+
+Point a DNS record (e.g. `bot.example.com`) at the VPS and put a reverse proxy
+in front of the local webhook, for example Caddy:
+
+```caddyfile
+bot.example.com {
+    reverse_proxy 127.0.0.1:8080
+}
+```
+
+Caddy obtains the TLS certificate automatically. nginx + certbot works too.
+Then set `WEBHOOK_BASE_URL=https://bot.example.com` and leave `NGROK_DOMAIN`
+and `NGROK_AUTHTOKEN` empty. `./start.sh` will not pull or start the ngrok
+container in this mode.
+
+#### Option B - ngrok static domain
 
 1. Sign in at <https://dashboard.ngrok.com>.
 2. **Domains** → *Create a domain* (free plan gives one static domain, e.g.
@@ -181,13 +205,19 @@ TELEGRAM_BOT_TOKEN=123456:ABC...
 TELEGRAM_OWNER_ID=123456789
 TELEGRAM_WEBHOOK_SECRET=
 
-NGROK_DOMAIN=my-bot.ngrok-free.dev
-NGROK_AUTHTOKEN=2abc...your-ngrok-token
-WEBHOOK_BASE_URL=https://my-bot.ngrok-free.dev
+# Option A - own domain (no ngrok):
+WEBHOOK_BASE_URL=https://bot.example.com
+NGROK_DOMAIN=
+NGROK_AUTHTOKEN=
+
+# Option B - ngrok:
+# NGROK_DOMAIN=my-bot.ngrok-free.dev
+# NGROK_AUTHTOKEN=2abc...your-ngrok-token
+# WEBHOOK_BASE_URL=https://my-bot.ngrok-free.dev
 
 TELEGRAM_PROXY_URL=socks5h://127.0.0.1:10808
 
-# Admin panel (HTTP Basic Auth on the ngrok domain)
+# Admin panel (HTTP Basic Auth on your public domain)
 PANEL_USERNAME=admin
 PANEL_PASSWORD=a-strong-password
 ```
@@ -199,8 +229,9 @@ Generate the panel password with `openssl rand -base64 24`. If
 `DJANGO_SECRET_KEY` is left empty, a random key is generated once and stored in
 `DATA_DIR/.django_secret`.
 
-`WEBHOOK_BASE_URL` **must** be `https://` + the same host as `NGROK_DOMAIN`.
-The bot refuses to start if they disagree.
+With ngrok, `WEBHOOK_BASE_URL` **must** be `https://` + the same host as
+`NGROK_DOMAIN`; the bot refuses to start if they disagree. With your own
+domain, leave `NGROK_DOMAIN` empty and `WEBHOOK_BASE_URL` may be any host.
 
 `.env` is git-ignored; never commit it.
 
@@ -217,8 +248,21 @@ ss -ltnp | grep 10808
 
 ```sh
 mkdir -p data
-docker compose up -d --build
+chmod +x start.sh
+./start.sh --build
 docker compose ps
+```
+
+`start.sh` starts the `ngrok` profile only when `NGROK_DOMAIN` is set. In
+own-domain mode it also removes any leftover ngrok container. The equivalent
+manual commands are:
+
+```sh
+# own domain: no ngrok image is pulled or started
+docker compose up -d --build
+
+# ngrok mode
+docker compose --profile ngrok up -d --build
 ```
 
 ### 5. Verify SOCKS5 connectivity from inside the container
@@ -237,7 +281,7 @@ PY
 
 ```sh
 curl -s http://127.0.0.1:8080/healthz
-curl -s https://my-bot.ngrok-free.dev/healthz
+curl -s https://bot.example.com/healthz   # or https://<NGROK_DOMAIN>/healthz
 ```
 
 ### 7. Check webhook registration
@@ -249,14 +293,15 @@ print(json.dumps(telegram_api.get_webhook_info(), indent=2))
 PY
 ```
 
-`url` must be `https://<NGROK_DOMAIN>/telegram/webhook` and `last_error_message`
-should be empty. Then send `/status` to your bot in Telegram.
+`url` must be `https://<WEBHOOK_BASE_URL host>/telegram/webhook` and
+`last_error_message` should be empty. Then send `/status` to your bot in
+Telegram.
 
 ### 8. Logs
 
 ```sh
 docker compose logs -f bot
-docker compose logs -f ngrok
+docker compose --profile ngrok logs -f ngrok   # only in ngrok mode
 ```
 
 ### 9. Restart / stop
@@ -265,6 +310,9 @@ docker compose logs -f ngrok
 docker compose restart bot
 docker compose down
 ```
+
+When switching from ngrok to your own domain, run `./start.sh` (it removes the
+ngrok container) or manually `docker compose --profile ngrok rm -sf ngrok`.
 
 ## Operations
 

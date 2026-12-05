@@ -138,6 +138,22 @@ def ngrok_domain():
     return _get("NGROK_DOMAIN")
 
 
+def ngrok_configured():
+    """True when NGROK_DOMAIN is set, i.e. the ngrok tunnel should run."""
+    return bool(ngrok_domain())
+
+
+def custom_domain_configured():
+    """
+    True when a public URL is configured without ngrok.
+
+    This is the "own domain" mode: WEBHOOK_BASE_URL points at the user's
+    reverse proxy and NGROK_DOMAIN is empty, so the ngrok container is not
+    needed (and must not be started).
+    """
+    return bool(webhook_base_url()) and not ngrok_configured()
+
+
 def webhook_path():
     return (_get("WEBHOOK_PATH", "/telegram/webhook") or "").rstrip("/") or (
         "/telegram/webhook"
@@ -280,18 +296,17 @@ def validate_webhook_config():
             raise ConfigError(
                 "WEBHOOK_BASE_URL host "
                 f"({base_host!r}) must equal NGROK_DOMAIN ({domain!r}). "
-                "Set WEBHOOK_BASE_URL=https://<NGROK_DOMAIN>."
+                "Set WEBHOOK_BASE_URL=https://<NGROK_DOMAIN>, or leave "
+                "NGROK_DOMAIN empty when serving WEBHOOK_BASE_URL from your "
+                "own domain/reverse proxy."
             )
-    elif base and not domain:
-        raise ConfigError(
-            "NGROK_DOMAIN must be set when WEBHOOK_BASE_URL is set "
-            "(the ngrok container needs the same static domain)."
-        )
     elif domain and not base:
         warnings.append(
             "NGROK_DOMAIN is set but WEBHOOK_BASE_URL is not; "
             "the webhook cannot be registered."
         )
+    # base without domain is the own-domain mode: the webhook is served by the
+    # user's reverse proxy, so no ngrok container is required.
 
     if base and urlparse(base).scheme != "https":
         warnings.append(
